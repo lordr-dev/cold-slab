@@ -1,0 +1,35 @@
+/// Invented crashes, for trying the app and for pictures of it. None of these apps are real.
+namespace cold_slab
+
+priv const HEAD: str = "{\"app_name\":\"@app\",\"timestamp\":\"@when\",\"app_version\":\"@version\",\"bug_type\":\"309\",\"os_version\":\"macOS 15.8.3 (24H1)\"}\n"
+
+priv fn one(app: str, version: str, when: str, rest: str) -> str {
+    let head = HEAD.replace("@app", app).replace("@when", when).replace("@version", version)
+    let body = "{\"procName\":\"$app\",\"procPath\":\"/Applications/$app.app/Contents/MacOS/$app\",\"modelCode\":\"MacBookPro15,1\",\"osVersion\":{\"train\":\"macOS 15.8.3\"},\"faultingThread\":0,\"usedImages\":[{\"name\":\"$app\",\"path\":\"/Applications/$app.app/Contents/MacOS/$app\"},{\"name\":\"libsystem_kernel.dylib\",\"path\":\"/usr/lib/system/libsystem_kernel.dylib\"},{\"name\":\"GrainPlus\",\"path\":\"/Library/Audio/Plug-Ins/GrainPlus.component/Contents/MacOS/GrainPlus\"}],$rest}"
+    "$head$body"
+}
+
+/// Newest first.
+pub fn examples() -> Vec<str> {
+    let nil = "\"exception\":{\"type\":\"EXC_BREAKPOINT\",\"signal\":\"SIGTRAP\"},\"asi\":{\"libswiftCore.dylib\":[\"Snapheap/Album.swift:212: Fatal error: Unexpectedly found nil while unwrapping an Optional value\"]},\"threads\":[{\"frames\":[{\"imageIndex\":0,\"symbol\":\"Album.cover.getter\"},{\"imageIndex\":0,\"symbol\":\"AlbumGrid.draw()\"}]}]"
+    let plug = "\"exception\":{\"type\":\"EXC_BAD_ACCESS\",\"signal\":\"SIGSEGV\",\"subtype\":\"KERN_INVALID_ADDRESS at 0x00000001a2b3c4d0\"},\"threads\":[{\"frames\":[{\"imageIndex\":2,\"symbol\":\"grain_render\"},{\"imageIndex\":0,\"symbol\":\"Mixer.pull\"}]}]"
+    let missing = "\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGABRT\"},\"termination\":{\"namespace\":\"DYLD\",\"code\":1,\"indicator\":\"Library missing\",\"reasons\":[\"Library not loaded: @rpath/Sparkler.framework/Sparkler\"]},\"threads\":[{\"frames\":[]}]"
+    let null = "\"exception\":{\"type\":\"EXC_BAD_ACCESS\",\"signal\":\"SIGSEGV\",\"subtype\":\"KERN_INVALID_ADDRESS at 0x0000000000000018\"},\"threads\":[{\"frames\":[{\"imageIndex\":0,\"symbol\":\"Page.next\"}]}]"
+    let sign = "\"exception\":{\"type\":\"EXC_BAD_ACCESS\",\"signal\":\"SIGKILL (Code Signature Invalid)\"},\"termination\":{\"namespace\":\"CODESIGNING\",\"code\":2,\"indicator\":\"Invalid Page\"},\"threads\":[{\"frames\":[]}]"
+    let abort = "\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGABRT\"},\"threads\":[{\"frames\":[{\"imageIndex\":1,\"symbol\":\"__pthread_kill\"},{\"imageIndex\":0,\"symbol\":\"sync_failed\"}]}]"
+    let loops = "\"exception\":{\"type\":\"EXC_BAD_ACCESS\",\"signal\":\"SIGSEGV\",\"subtype\":\"KERN_PROTECTION_FAILURE at 0x000000016f0b3ff8\"},\"vmRegionInfo\":\"0x16f0b3ff8 is in 0x16b8b0000-0x16f0b4000; STACK GUARD\",\"threads\":[{\"frames\":[{\"imageIndex\":0,\"symbol\":\"Folder.size()\"},{\"imageIndex\":0,\"symbol\":\"Folder.size()\"}]}]"
+    let odd = "\"exception\":{\"type\":\"EXC_SOFTWARE\",\"signal\":\"SIGSYS\"},\"threads\":[{\"frames\":[]}]"
+    [
+        one("Snapheap", "4.2.0", "2026-12-30 14:12:09.00 -0800", nil)
+        one("Mixwright", "11.1", "2026-12-30 11:48:51.00 -0800", plug)
+        one("Snapheap", "4.2.0", "2026-12-30 09:03:27.00 -0800", nil)
+        one("Paperlark", "2.0.1", "2026-12-29 18:30:02.00 -0800", missing)
+        one("Snapheap", "4.2.0", "2026-12-29 16:55:40.00 -0800", nil)
+        one("Quirebook", "7.3", "2026-12-28 21:17:33.00 -0800", null)
+        one("Pondglass", "1.8.4", "2026-12-28 10:06:18.00 -0800", sign)
+        one("Mixwright", "11.1", "2026-12-27 23:41:00.00 -0800", plug)
+        one("Inkwhistle", "3.5", "2026-12-26 08:22:47.00 -0800", abort)
+        one("Drawerful", "0.9", "2026-12-24 19:09:12.00 -0800", loops)
+        one("Halfkettle", "5.0", "2026-12-22 13:37:55.00 -0800", odd)
+    ]
+}

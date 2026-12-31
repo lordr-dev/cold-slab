@@ -1,0 +1,7 @@
+/// The autopsy, for the browser.
+Package {
+    name: "cold_slab.web"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["cs_*"] }
+    deps: [Dep { name: "cold_slab" }]
+}

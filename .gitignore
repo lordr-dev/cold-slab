@@ -1,0 +1,6 @@
+build/
+shots/
+film/
+__pycache__/
+cold-slab
+run.txt

@@ -1,0 +1,108 @@
+/// Sorts deaths into drawers and writes death certificates.
+namespace cold_slab
+
+/// One app that died one way, however many times.
+pub struct Drawer {
+    pub app: str
+    pub finding: Finding
+    pub report: Report
+    /// The file of the latest death. Empty for an example.
+    pub file: str = ""
+    /// Newest first.
+    pub deaths: Vec<str> = []
+}
+
+/// Files a death. Hand reports over newest first: the first one in a drawer is the one shown.
+pub fn file_away(mut shelf: Vec<Drawer>, move r: Report, file: str) {
+    let f = examine(r)
+    for i in 0..shelf.len() {
+        if shelf[i].app == r.app && shelf[i].finding.id == f.id {
+            // macOS can write two reports for one moment. Both count: two processes died.
+            shelf[i].deaths.push(r.when.clone())
+            return
+        }
+    }
+    shelf.push(Drawer { app: r.app.clone(), finding: move f, deaths: [r.when.clone()], file: file.clone(), report: move r })
+}
+
+/// The cause in a few words, to fit on a tag.
+pub fn short_cause(id: str) -> str {
+    match id {
+        "missing-part" => "Missing part"
+        "signature" => "Not trusted by macOS"
+        "permission" => "No permission"
+        "memory" => "Mac out of memory"
+        "too-slow" => "Froze for too long"
+        "fork" => "Died launching a program"
+        "bounds" => "Item not there"
+        "nil" => "Empty value"
+        "heap" => "Damaged its own memory"
+        "exception" => "Unplanned error"
+        "check" => "Failed its own check"
+        "recursion" => "Went round in circles"
+        "null" => "Reached for nothing"
+        "bad-memory" => "Used memory not its own"
+        "arithmetic" => "Impossible maths"
+        "instruction" => "Refused by the processor"
+        "guard" => "Touched something guarded"
+        "greed" => "Used more than its share"
+        "gave-up" => "Gave up on purpose"
+        "killed" => "Ended by something else"
+        _ => "Undetermined"
+    }
+}
+
+priv const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+/// `30 December 2026, 00:02` out of `2026-12-30 00:02:38.00 -0800`. Anything else comes back as is.
+pub fn plain_time(when: str) -> str {
+    if when.len() < 16 || when.byte(4) != '-' || when.byte(7) != '-' { return when.clone() }
+    let month = std.num.parse_u64(when[5..7]) catch { _ => return when.clone() }
+    let day = std.num.parse_u64(when[8..10]) catch { _ => return when.clone() }
+    if month < 1 || month > 12 { return when.clone() }
+    "$day ${MONTHS[month - 1]} ${when[0..4]}, ${when[11..16]}"
+}
+
+/// Takes people's names out of file paths: `/Users/sam/Notes` becomes `~/Notes`.
+pub fn scrub(s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        let hit = s.find_from("/Users/", at) catch { NotFound { .. } => break }
+        out.push(s[at..hit])
+        let end = hit + 7
+        while end < s.len() {
+            let b = s.byte(end)
+            if b == '/' || b == '"' || b == '\'' || b == '\n' || b == ')' || b == ';' { break }
+            end += 1
+        }
+        out.push("~")
+        at = end
+    }
+    out.push(s[at..s.len()])
+    out
+}
+
+/// A plain-text summary to send to whoever makes the app.
+pub fn certificate(d: Drawer) -> str {
+    let r = d.report
+    let out = "DEATH CERTIFICATE\n\n"
+    out.push("App: ${r.app}")
+    if !r.version.is_empty() { out.push(" ${r.version}") }
+    out.push("\nDied: ${plain_time(r.when)}\n")
+    if d.deaths.len() > 1 { out.push("Times it died this way: ${d.deaths.len()}\n") }
+    if !r.system.is_empty() { out.push("System: ${r.system}\n") }
+    if !r.model.is_empty() { out.push("Mac: ${r.model}\n") }
+    let sure = match d.finding.sure { .Stated => "stated in the report", .Likely => "likely", .Unknown => "not known" }
+    out.push("\nCause of death: ${d.finding.cause} ($sure)\n${d.finding.meaning}\n\nEvidence\n")
+    for c in d.finding.clues { out.push("- ${c.line}\n  ${c.means}\n") }
+    let steps: u64 = 0
+    for p in r.places {
+        if steps == 0 { out.push("\nLast steps, newest first\n") }
+        if steps == 8 { break }
+        steps += 1
+        out.push(if p.symbol.is_empty() { "$steps. ${p.image}\n" } else { "$steps. ${p.image}: ${p.symbol}\n" })
+    }
+    out.push("\nWritten by Cold Slab. The full report stayed on the Mac.\n")
+    scrub(out)
+}

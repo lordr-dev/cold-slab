@@ -1,0 +1,9 @@
+namespace cold_slab.web
+
+test "the page gets a whole autopsy, or a plain reason why not" {
+    let a = autopsy(cold_slab.examples()[1])
+    assert a.trouble == "" && a.app == "Mixwright 11.1"
+    assert a.lines.len() == a.means.len() && a.lines.len() == 2
+    assert a.certificate.starts_with("DEATH CERTIFICATE")
+    assert autopsy("nonsense").trouble == "This file is not a crash report."
+}

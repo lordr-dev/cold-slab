@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cold Slab: find out why your Mac app died</title>
+<meta name="description" content="Cold Slab reads the crash reports on your Mac and tells you why each app died, with the evidence. Free and open source.">
+<meta property="og:title" content="Cold Slab, the morgue for crashed Mac apps">
+<meta property="og:description" content="Find out why your Mac app died, with the evidence. Free, open source, written in Blood.">
+<meta property="og:image" content="https://rajprasad19.github.io/cold-slab/og.jpg">
+<meta property="og:url" content="https://rajprasad19.github.io/cold-slab/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.png">
+<style>
+@font-face{font-family:Alegreya;src:url(fonts/Alegreya.woff2);font-weight:400 900;font-display:swap}
+@font-face{font-family:"Alegreya Sans";src:url(fonts/AlegreyaSans-Regular.woff2);font-weight:400;font-display:swap}
+@font-face{font-family:"Alegreya Sans";src:url(fonts/AlegreyaSans-Medium.woff2);font-weight:500;font-display:swap}
+:root{--bone:#fae8d4;--dust:#bba999;--fresh:#ff6a5c;--night:#0b0808}
+*{box-sizing:border-box}
+body{margin:0;background:var(--night);color:var(--bone);font:1.1875rem/1.5 "Alegreya Sans",sans-serif}
+body::before{content:"";position:fixed;inset:0;z-index:-1;background:url(art/ground.webp) center/cover}
+h1,h2,h3{font-family:Alegreya,serif;font-weight:500;line-height:1.1;margin:0;text-wrap:balance}
+a{color:var(--bone);text-underline-offset:.2em;text-decoration-color:var(--fresh)}
+a:hover{color:var(--fresh)}
+:focus-visible{outline:2px solid var(--fresh);outline-offset:4px}
+p{margin:0;max-width:62ch}
+.wrap{width:min(1120px,100% - 2.5rem);margin-inline:auto}
+.crest{display:block;width:min(600px,100%);height:auto;margin:0 auto}
+.top{text-align:center;padding:1.25rem 0 3.5rem}
+h1{font-size:clamp(2.5rem,6.4vw,4.75rem);letter-spacing:-.012em;margin:1.75rem auto 1rem;max-width:15ch}
+.top p{margin-inline:auto;font-size:1.3125rem;max-width:44ch}
+.go{display:flex;flex-wrap:wrap;gap:.75rem 1.25rem;justify-content:center;align-items:center;margin-top:1.75rem}
+.btn{display:inline-grid;place-items:center;min-width:224px;height:56px;padding:0 2rem 2px;border:0;background:url(art/button_red.webp) center/100% 100%;color:var(--bone);font:500 1.1875rem/1 "Alegreya Sans",sans-serif;text-decoration:none;cursor:pointer}
+.btn:hover{background-image:url(art/button_red_on.webp);color:var(--bone)}
+video{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#000;box-shadow:0 20px 70px #000}
+section{padding:5.5rem 0 0}
+h2{font-size:clamp(2rem,4vw,3rem);margin-bottom:.75rem}
+.morgue{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,410px);gap:2.5rem;align-items:start;margin-top:2rem}
+.wall{display:grid;grid-template-columns:repeat(auto-fill,236px);gap:14px 6px;list-style:none;padding:0;margin:1.75rem 0 0}
+.wall button{display:flex;flex-direction:column;justify-content:flex-start;position:relative;width:236px;height:132px;padding:14px 20px;border:0;text-align:left;background:url(art/drawer.webp) -6px -4px/248px 146px no-repeat;color:var(--dust);font:inherit;font-size:.9375rem;line-height:1.35;cursor:pointer}
+.wall li{margin:0}
+.wall b{display:block;font:500 1.25rem/1.3 Alegreya,serif;color:var(--bone)}
+.wall button:hover b{color:var(--fresh)}
+.wall [aria-pressed=true]{background-image:url(art/drawer_on.webp);color:#f3d3c5}
+.wall [aria-pressed=true]:hover b{color:var(--bone)}
+.wall button::after{content:"";position:absolute;left:0;top:130px;width:236px;height:150px;background:url(art/leak1.webp) 0 0/236px 150px;pointer-events:none;z-index:1}
+.wall .two::after{background-image:url(art/leak2.webp)}.wall .three::after{background-image:url(art/leak3.webp)}
+.drop{border:1px solid #6b4a3a;background:#0b0708d9;padding:1.25rem 1.5rem}
+.drop.over{border-color:var(--fresh);background:#2a0608}
+.drop input{display:block;margin-top:.75rem;font:inherit;font-size:1rem;color:var(--dust);max-width:100%}
+.drop input::file-selector-button{font:500 1rem "Alegreya Sans",sans-serif;color:var(--bone);background:#5c0a10;border:1px solid #8a5a42;padding:.5rem 1rem;margin-right:.75rem;cursor:pointer}
+.small{color:var(--dust);font-size:1rem}
+.sheet{position:relative;padding:58px 38px 60px;background:url(art/panel_top.webp) top/410px 96px no-repeat,url(art/panel_foot.webp) bottom/410px 60px no-repeat,linear-gradient(#0a0506,#0a0506) center/386px calc(100% - 60px) no-repeat;width:410px;max-width:100%;min-height:560px}
+.sheet::before{content:"";position:absolute;inset:96px 0 60px;background:url(art/panel_mid.webp) top/410px 100% no-repeat;z-index:0}
+.sheet>*{position:relative;z-index:1}
+.sheet h3{font-size:1.75rem;margin:.375rem 0 .5rem}
+.sheet h4{font:500 1.125rem/1 Alegreya,serif;color:var(--dust);text-align:center;margin:1.5rem 0 .75rem;padding:.25rem 0;background:url(art/rule.webp) center/330px 18px no-repeat}
+.sheet p{font-size:1.0625rem;line-height:1.4;overflow-wrap:anywhere}
+.sheet p+p{margin-top:.5rem}
+.sheet .line{color:var(--fresh);font-size:1rem;margin-top:.75rem}.sheet .line+p{margin-top:0}
+.sheet .btn{margin:1.5rem auto 0;display:grid;min-width:210px;height:50px}
+.facts{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:3.5rem;align-items:center}
+.facts img{width:100%;height:auto;box-shadow:0 20px 70px #000}
+.facts p+p{margin-top:1rem}
+ol{padding-left:1.25rem;max-width:62ch}li+li{margin-top:.625rem}
+li::marker{color:var(--fresh);font-family:Alegreya,serif}
+footer{margin-top:5rem;padding:4.75rem 0 1.75rem;background:url(art/pool.webp) 0 0/1000px 84px repeat-x,linear-gradient(#0000 82px,#3a0508 82px,#160204)}
+footer p{max-width:none}
+@media(max-width:860px){.morgue,.facts{grid-template-columns:minmax(0,1fr)}.sheet{margin-inline:auto}.wall{justify-content:center}section{padding-top:4rem}}
+@media(max-width:450px){.sheet{padding-inline:30px;background-size:100% 96px,100% 60px,calc(100% - 24px) calc(100% - 60px)}.sheet::before{background-size:100% 100%}}
+</style>
+</head>
+<body>
+<header class="top wrap">
+<img class="crest" src="art/crest.webp" width="1040" height="320" alt="Cold Slab">
+<h1>Find out why your Mac app died</h1>
+<p>Your Mac writes a report every time an app crashes. Cold Slab reads them all and tells you what happened, in words you can use.</p>
+<div class="go"><a class="btn" href="https://github.com/rajprasad19/cold-slab/releases">Download for Mac</a><a href="https://github.com/rajprasad19/cold-slab">See the code on GitHub</a></div>
+</header>
+<main>
+<div class="wrap"><video controls playsinline preload="none" poster="poster.jpg" src="trailer.mp4" aria-label="Cold Slab trailer, 30 seconds. All its words are on screen."></video></div>
+
+<section class="wrap" id="try">
+<h2>Do an autopsy right here</h2>
+<p>Open one of these invented crashes, or bring your own report. It is read inside this page and is not uploaded.</p>
+<div class="morgue">
+<div>
+<div class="drop" id="drop">
+<label for="file">Drop a crash report here, or choose one. They end in <b>.ips</b> and live in <b>Library/Logs/DiagnosticReports</b> in your home folder.</label>
+<input type="file" id="file" accept=".ips">
+</div>
+<p class="small" id="where" style="margin-top:.75rem">To get there in Finder, press Shift, Command and G, then paste ~/Library/Logs/DiagnosticReports</p>
+<ul class="wall" id="wall"></ul>
+</div>
+<div class="sheet" id="sheet" aria-live="polite"><p>Opening the morgue…</p></div>
+</div>
+</section>
+
+<section class="wrap facts">
+<div>
+<h2>It shows its evidence</h2>
+<p>Every cause of death comes with the line of the report behind it. You can see whether the report says so outright or whether it is the most likely reading.</p>
+<p>When a report does not say why an app died, Cold Slab writes “Undetermined”. A guess would only send you the wrong way.</p>
+<p>An app that keeps dying the same way shares one drawer, and that drawer bleeds more each time.</p>
+</div>
+<img src="art/app.webp" width="2440" height="1600" loading="lazy" alt="The Cold Slab window: a wall of iron drawers, one for each way an app died, beside the autopsy of the open one">
+</section>
+
+<section class="wrap" id="install">
+<h2>Install it</h2>
+<ol>
+<li>Get the zip from the <a href="https://github.com/rajprasad19/cold-slab/releases">releases page</a> and open it. You need macOS 15 or newer.</li>
+<li>Drag Cold Slab into your Applications folder and open it. macOS will stop you, because the app is not signed with a paid Apple certificate.</li>
+<li>Go to System Settings, then Privacy &amp; Security, scroll down and press Open Anyway. You only do this once.</li>
+</ol>
+<p style="margin-top:1rem">This is an early version. It has been run on an Intel Mac. The Apple silicon half is built but <a href="https://github.com/rajprasad19/cold-slab/issues">nobody has tried it yet</a>, so please say how it goes.</p>
+<p style="margin-top:1rem">Cold Slab has no account, no tracking and no network code. It reads your crash reports and never changes them.</p>
+</section>
+</main>
+<footer><div class="wrap"><p>Made by <a href="https://github.com/rajprasad19">Raj Prasad</a> with Claude, in the <a href="https://github.com/anomalyco/blood">Blood</a> language. The look owes a lot to <a href="https://github.com/yappologistic/bloodshed">Bloodshed</a> and <a href="https://github.com/yappologistic/BloodLust">BloodLust</a>.</p></div></footer>
+<script type="module">
+const $ = (id) => document.getElementById(id), ROOM = 1 << 20;
+const make = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+let w;
+const read = (f) => { const at = w.blood_alloc(ROOM, 16) >>> 0; const n = f(at, ROOM) >>> 0; const s = new TextDecoder().decode(new Uint8Array(w.memory.buffer, at, Math.min(n, ROOM)).slice()); w.blood_free(at, ROOM); return n && n <= ROOM ? s : ""; };
+function examine(text) {
+  const b = new TextEncoder().encode(text), at = w.blood_alloc(b.length || 1, 16) >>> 0;
+  new Uint8Array(w.memory.buffer, at, b.length).set(b);
+  const out = read((o, c) => w.cs_autopsy(at, b.length, o, c)); w.blood_free(at, b.length || 1);
+  return JSON.parse(out);
+}
+function show(a) {
+  const s = $("sheet"); s.replaceChildren();
+  if (a.trouble) { s.append(make("h3", "No body found"), make("p", a.trouble)); return; }
+  s.append(make("p", a.app, "small"), make("h3", a.cause), make("p", a.meaning), make("p", a.sure, "small"), make("h4", "Evidence"));
+  a.lines.forEach((l, i) => s.append(make("p", l, "line"), make("p", a.means[i])));
+  s.append(make("h4", "What to try")); a.advice.forEach((t) => s.append(make("p", t)));
+  const b = make("button", "Copy certificate", "btn"); b.onclick = async () => { try { await navigator.clipboard.writeText(a.certificate); b.textContent = "Copied"; } catch { b.textContent = "Could not copy"; } setTimeout(() => b.textContent = "Copy certificate", 1600); };
+  s.append(b);
+}
+const press = (on) => document.querySelectorAll("#wall button").forEach((b) => b.setAttribute("aria-pressed", b === on));
+async function own(file) {
+  if (!file || !w) return; press(null);
+  if (file.size > 20e6) return show({ trouble: "That file is too big to be a crash report." });
+  try { show(examine(await file.text())); } catch { show({ trouble: "Something went wrong while reading this file." }); await wake(); }
+  if (innerWidth < 860) $("sheet").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+async function wake() { const r = await fetch("cold_slab.wasm"); if (!r.ok) throw new Error(r.status); w = (await WebAssembly.instantiate(await r.arrayBuffer(), {})).instance.exports; w.__wasm_call_ctors?.(); }
+$("file").onchange = (e) => own(e.target.files[0]);
+const d = $("drop"); addEventListener("dragover", (e) => { e.preventDefault(); d.classList.add("over"); }); addEventListener("dragleave", (e) => { if (!e.relatedTarget) d.classList.remove("over"); }); addEventListener("drop", (e) => { e.preventDefault(); d.classList.remove("over"); own(e.dataTransfer.files[0]); });
+try {
+  await wake();
+  const seen = new Map();
+  for (let i = 0; ; i++) { const raw = read((o, c) => w.cs_example(i, o, c)); if (!raw) break; const a = examine(raw), k = a.app + a.cause; seen.has(k) ? seen.get(k).n++ : seen.set(k, { a, n: 1 }); }
+  for (const { a, n } of [...seen.values()].filter((x, i) => [0, 1, 2, 7].includes(i))) {
+    const li = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = n > 2 ? "three" : n > 1 ? "two" : "";
+    b.append(make("b", a.app.replace(/ [\d.]+$/, "") + (n > 1 ? ` ×${n}` : "")), a.when); b.onclick = () => { press(b); show(a); }; li.append(b); $("wall").append(li);
+  }
+  $("wall").querySelector("button").click();
+} catch { $("sheet").replaceChildren(make("h3", "The morgue is locked"), make("p", "The page could not load the program that reads reports. Reload it, or download the app instead.")); }
+</script>
+</body>
+</html>

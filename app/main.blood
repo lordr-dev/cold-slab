@@ -1,0 +1,143 @@
+/// The program: finds the crash reports, opens the window and runs it.
+///
+/// `cold-slab --examples` starts with invented crashes. `--picture out.png [drawer] [drawers]`
+/// draws them to a file without opening a window, with only the first few drawers if asked.
+namespace cold_slab.app
+
+const WIDTH: f32 = 1220.0
+const HEIGHT: f32 = 800.0
+
+struct Found { raw: str, file: str, when: str }
+
+/// Reads this person's crash reports, newest first. Nothing is changed or sent anywhere.
+priv fn collect(mut a: App) needs { std.sys.Env, std.sys.Fs } {
+    a.shelf = []
+    a.bodies = 0
+    a.spoiled = 0
+    a.trouble = ""
+    a.open = 0
+    a.shown = .Mine
+    let home = std.sys.Env.var("HOME") ?? ""
+    let folder = std.path.join(home, "Library/Logs/DiagnosticReports")
+    let found: Vec<Found> = []
+    for dir in [folder.clone(), std.path.join(folder, "Retired")] {
+        let names = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => {
+            if dir == folder { a.trouble = "Cold Slab could not open your crash reports. Check that ~/Library/Logs/DiagnosticReports exists." }
+            continue
+        } }
+        for e in names {
+            if !e.name.ends_with(".ips") { continue }
+            let path = std.path.join(dir, e.name)
+            let raw = std.sys.Fs.read_text(path) catch { _ => { a.spoiled += 1; continue } }
+            let r = cold_slab.read(raw) catch { cold_slab.Unreadable { why } => {
+                if why.contains("damaged") { a.spoiled += 1 }
+                continue
+            } }
+            found.push(Found { raw: move raw, file: move path, when: r.when.clone() })
+        }
+    }
+    found.sort_by({ x, y => std.text.cmp(y.when, x.when) })
+    for f in found {
+        let r = cold_slab.read(f.raw) catch { cold_slab.Unreadable { .. } => continue }
+        cold_slab.file_away(mut a.shelf, move r, f.file)
+        a.bodies += 1
+    }
+}
+
+priv fn stage(mut a: App) {
+    a.shelf = []
+    a.open = 0
+    a.trouble = ""
+    a.shown = .Examples
+    for raw in cold_slab.examples() {
+        let r = cold_slab.read(raw) catch { cold_slab.Unreadable { .. } => continue }
+        cold_slab.file_away(mut a.shelf, move r, "")
+    }
+}
+
+priv fn update(mut a: App, move m: Msg, mut c: ui.Cmds<Msg>) {
+    match m {
+        .Open(i) => { if i < a.shelf.len() { a.open = i; a.note = "" } }
+        .Copy => {
+            if a.open < a.shelf.len() {
+                a.copy = .Some(cold_slab.certificate(a.shelf[a.open]))
+                a.note = "Copied"
+                c.after(std.time.millis(1600), .Quiet)
+            }
+        }
+        .Quiet => a.note = ""
+        .Reveal => a.reveal = true
+        .Examples => stage(mut a)
+        .Mine | .Again => a.reload = true
+    }
+}
+
+/// Pictures and lettering, and on Intel Macs the shaders. See `shaders.blood`.
+priv fn dress(mut sh: ui.Window, mut art: Art) needs { Bundle, std.sys.Fs, std.sys.Stdio, ui.WindowHost, std.sys.Clock } {
+    if !hang(mut sh, mut art) { std.sys.Stdio.eprintln("cold-slab: some of the pictures or fonts are missing. Copy the whole app, not only the program inside it.") }
+    if std.os.host_cpu() is .Aarch64 { return }
+    if !sh.reload_shaders(std.bytes.of_str(SHADERS)) { return }
+    let said: [u8; 256] = [0u8; 256]
+    for _ in 0..600 {
+        if sh.shader_reload_status(mut said).gen > 0 { return }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+}
+
+priv fn picture(mut a: App, path: str) -> u8 needs { Bundle, std.sys.Fs, std.sys.Stdio, ui.WindowHost, std.sys.Clock } {
+    let sh = ui.Window.open(WIDTH, HEIGHT, "Cold Slab", .Dark, ui.SurfaceMode.Headless {})
+    if !sh.is_open() { return 2 }
+    dress(mut sh, mut a.art)
+    let w = ui.Scene.open<Msg>(2048, WIDTH, HEIGHT)
+    // The first pass measures the text, the second lays it out with those sizes.
+    for _ in 0..3 {
+        let kind = w.step_host_with(a, mut sh, draw)
+        let _ = sh.present_offscreen(mut w, kind, false)
+    }
+    let ok = sh.screenshot(path)
+    sh.close()
+    if ok { 0 } else { 3 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, ui.desktop.Host.Live, Bundle } {
+        let a = App {}
+        let first = std.sys.Env.arg(0) ?? ""
+        if first == "--examples" || first == "--picture" { stage(mut a) } else { collect(mut a) }
+        if first == "--picture" {
+            a.open = std.num.parse_u64(std.sys.Env.arg(2) ?? "0") catch { _ => 0 }
+            let keep = std.num.parse_u64(std.sys.Env.arg(3) ?? "99") catch { _ => 99 }
+            while a.shelf.len() > std.num.max(keep, 1) { let _ = a.shelf.pop() catch { NotFound { .. } => break } }
+            if a.open >= a.shelf.len() { a.open = 0 }
+            return picture(mut a, std.sys.Env.arg(1) ?? "cold-slab.png")
+        }
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        let ready = false
+        r.wake_now()
+        loop {
+            let going = r.next(mut a,
+                { _a, mut s => s.window_with(ui.app.MAIN, "Cold Slab", ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size.new(WIDTH, HEIGHT), min: .Some(ui.Size.new(990.0, 620.0)) }, capacity: 2048 }) },
+                { _id, a, mut v => draw(a, mut v) },
+                { mut a, move m, mut c => update(mut a, move m, mut c) })
+            if !going { break }
+            if !ready {
+                ready = true
+                let _ = r.with_window(ui.app.MAIN) { mut sh => dress(mut sh, mut a.art) }
+                r.invalidate(ui.app.MAIN)
+            }
+            if a.reload {
+                a.reload = false
+                collect(mut a)
+                r.invalidate(ui.app.MAIN)
+            }
+            if std.mem.replace(mut a.copy, .None) is .Some(text) {
+                let _ = r.with_window(ui.app.MAIN) { mut sh => { let _ = ui.engine.host_clipboard_write(sh.host_handle(), text) } }
+            }
+            if a.reveal {
+                a.reveal = false
+                if a.open < a.shelf.len() { ui.desktop.reveal_file(a.shelf[a.open].file) catch { _ => a.note = "The file is gone" } }
+            }
+        }
+        0
+    }
+}

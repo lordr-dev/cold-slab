@@ -1,0 +1,5 @@
+/// Reads macOS crash reports and works out why the app died. Plain Blood, no windows.
+Package {
+    name: "cold_slab"
+    version: "0.1.0"
+}

@@ -1,0 +1,293 @@
+/// Draws the morgue: the frame, the drawers and the autopsy. Everything sits at a fixed place
+/// worked out from the size of the window.
+namespace cold_slab.app
+
+const BONE: u32 = 0xFAE8D4
+const DUST: u32 = 0xB2A090
+const ASH: u32 = 0x958479
+const FRESH: u32 = 0xFF5648
+const BLUSH: u32 = 0xF0CDBE
+
+const PANEL_W: f32 = 410.0
+const PANEL_TOP: f32 = 112.0
+const WALL_X: f32 = 44.0
+const WALL_Y: f32 = 206.0
+const CELL_W: f32 = 236.0
+const CELL_H: f32 = 146.0
+const SHEET_W: f32 = 330.0
+
+pub enum Msg { Open(u64), Copy, Reveal, Examples, Mine, Again, Quiet }
+
+pub enum Shown { Mine, Examples }
+
+pub struct App {
+    pub shelf: Vec<cold_slab.Drawer> = []
+    pub open: u64 = 0
+    pub shown: Shown = .Mine
+    pub bodies: u64 = 0
+    /// Reports that could not be read.
+    pub spoiled: u64 = 0
+    /// Why the reports could not be listed, if they could not.
+    pub trouble: str = ""
+    pub note: str = ""
+    pub copy: Option<str> = .None
+    pub reveal: bool = false
+    pub reload: bool = false
+    pub art: Art = Art {}
+}
+
+priv fn px(pt: f32) -> ui.Sizing { .Fixed { pt } }
+
+priv fn ink(mut v: ui.View<Msg>, c: u32, size: f32, face: u8, align: ui.TextAlign) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ui.Color.from_rgb(c, 1.0)), font: ui.Font { size_pt: size, face, explicit_face: true, align, line_height: size * 1.24 } })
+}
+
+/// Places `body` at a point of the surrounding stack.
+priv fn at(mut v: ui.View<Msg>, key: str, x: f32, y: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: std.num.max(x, 0.0), top: std.num.max(y, 0.0) } }) { mut v => body(mut v) }
+}
+
+priv fn piece(mut v: ui.View<Msg>, a: App, key: str, p: Piece, x: f32, y: f32, w: f32, h: f32) {
+    at(mut v, key, x, y) { mut v => v.image("i", ui.Size { w, h }, a.art.of(p)) }
+}
+
+/// Part of a long strip: `w` by `h` of a picture that is `full` in size.
+priv fn strip(mut v: ui.View<Msg>, a: App, key: str, p: Piece, x: f32, y: f32, w: f32, h: f32, full: ui.Size) {
+    let cut = v.style(ui.Style { clip_children: true })
+    at(mut v, key, x, y) { mut v =>
+        v.col("cut", ui.Box { style: cut, w: px(w), h: px(h) }) { mut v => v.image("i", full, a.art.of(p)) }
+    }
+}
+
+/// `s` cut to `width` with an ellipsis.
+priv fn fit(mut v: ui.View<Msg>, s: str, size: f32, face: u8, width: f32) -> str {
+    let font = ui.Font.sized(size, face)
+    if v.measure_text(s, font) <= width { return s.clone() }
+    let n = s.len()
+    while n > 1 {
+        n = s.floor_char_boundary(n - 1)
+        let cut = "${s[0..n].trim()}…"
+        if v.measure_text(cut, font) <= width { return cut }
+    }
+    "…"
+}
+
+/// `spot` is the key of the box around it, which tells whether the pointer is over it.
+priv fn button(mut v: ui.View<Msg>, a: App, spot: str, key: str, label: str, red: bool, move msg: Msg) {
+    let w: f32 = if red { 176.0 } else { 150.0 }
+    let words = ink(mut v, if red { BONE } else { DUST }, 16.5, SANS_MEDIUM, .Center)
+    v.stack(key, ui.Box { w: px(w), h: px(44.0) }) { mut v =>
+        v.on_click(move msg)
+        let over = v.is_hovered(ui.key("root").child(spot).child(key))
+        v.image("i", ui.Size { w, h: 44.0 }, a.art.of(if !red { Piece.Button } else if over { .ButtonRedOn } else { .ButtonRed }))
+        v.col("t", ui.Box { w: px(w), h: px(44.0), align: .Center, justify: .Center }) { mut v => v.text_box("l", label, px(w), .Hug, words) }
+    }
+}
+
+// ---------------------------------------------------------------- the wall
+
+priv fn drawer(mut v: ui.View<Msg>, a: App, i: u64) {
+    let d = a.shelf[i]
+    let on = i == a.open
+    let deaths = d.deaths.len()
+    v.stack("d$i", ui.Box { w: px(CELL_W), h: px(CELL_H) }) { mut v =>
+        v.on_click(.Open(i))
+        v.describe_label("${d.app}, ${d.finding.cause}")
+        v.image("face", ui.Size { w: 248.0, h: CELL_H }, a.art.of(if on { Piece.DrawerOn } else { .Drawer }))
+        at(mut v, "tag", 24.0, 16.0) { mut v =>
+            v.col("in", ui.Box { w: px(204.0), gap: 2.0 }) { mut v =>
+                v.row("top", ui.Box { w: px(204.0) }) { mut v =>
+                    let name = fit(mut v, d.app, 20.0, SERIF, if deaths > 1 { 162.0 } else { 200.0 })
+                    let bone = ink(mut v, BONE, 20.0, SERIF, .Left)
+                    v.text("name", name, bone)
+                    v.space()
+                    if deaths > 1 {
+                        let red = ink(mut v, if on { BONE } else { FRESH }, 20.0, SERIF, .Right)
+                        v.text("count", "×$deaths", red)
+                    }
+                }
+                let cause = ink(mut v, if on { BLUSH } else { DUST }, 14.5, SANS, .Left)
+                v.text("cause", cold_slab.short_cause(d.finding.id), cause)
+                let when = ink(mut v, if on { BLUSH } else { ASH }, 13.0, SANS, .Left)
+                v.text("when", cold_slab.plain_time(d.report.when), when)
+            }
+        }
+    }
+}
+
+/// How much a drawer bleeds: the more deaths, the more blood.
+fn gush(deaths: u64) -> Piece { if deaths < 2 { .Leak1 } else if deaths < 3 { .Leak2 } else if deaths < 5 { .Leak3 } else { .Leak4 } }
+
+priv fn wall(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
+    let across = std.num.max((w / CELL_W).to_u64(), 1)
+    let needed = (a.shelf.len() + across - 1) / across
+    // Empty drawers fill the rest of the wall.
+    let rows = std.num.max(needed, (h / CELL_H).to_u64())
+    let tall = rows.to_f32() * CELL_H + 20.0
+    v.scroll("wall", ui.Box { w: px(w + 12.0), h: px(h) }) { mut v =>
+        v.stack("all", ui.Box { w: px(w + 12.0), h: px(tall) }) { mut v =>
+            v.col("drawers", ui.Box { w: px(w + 12.0), h: px(tall) }) { mut v =>
+                for r in 0..rows {
+                    v.row_ix(r, ui.Box { h: px(CELL_H) }) { mut v =>
+                        for i in r * across..(r + 1) * across {
+                            if i < a.shelf.len() { drawer(mut v, a, i) } else {
+                                v.stack("e$i", ui.Box { w: px(CELL_W), h: px(CELL_H) }) { mut v => v.image("face", ui.Size { w: 248.0, h: CELL_H }, a.art.of(.DrawerEmpty)) }
+                            }
+                        }
+                    }
+                }
+            }
+            // On top, so that it runs over the drawers below.
+            for i in 0..a.shelf.len() {
+                let x = (i % across).to_f32() * CELL_W + 6.0
+                let y = (i / across).to_f32() * CELL_H + 134.0
+                piece(mut v, a, "b$i", gush(a.shelf[i].deaths.len()), x, y, 236.0, 150.0)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the autopsy
+
+priv fn heading(mut v: ui.View<Msg>, a: App, key: str, s: str) {
+    let style = ink(mut v, DUST, 17.0, SERIF, .Center)
+    v.stack(key, ui.Box { w: px(SHEET_W), h: px(38.0) }) { mut v =>
+        piece(mut v, a, "r", .Rule, 0.0, 14.0, SHEET_W, 18.0)
+        at(mut v, "t", 0.0, 12.0) { mut v => v.text_box("s", s, px(SHEET_W), .Hug, style) }
+    }
+}
+
+priv fn autopsy(mut v: ui.View<Msg>, a: App, h: f32) {
+    let d = a.shelf[a.open]
+    v.scroll("sheet", ui.Box { w: px(SHEET_W + 12.0), h: px(h), gap: 8.0 }) { mut v =>
+        let small = ink(mut v, DUST, 14.5, SANS, .Left)
+        let body = ink(mut v, BONE, 16.0, SANS, .Left)
+        let quote = ink(mut v, FRESH, 14.5, SANS, .Left)
+        let big = ink(mut v, BONE, 27.0, SERIF, .Left)
+        let w = px(SHEET_W)
+        v.text_box("who", if d.report.version.is_empty() { d.app.clone() } else { "${d.app} ${d.report.version}" }, w, .Hug, small)
+        v.text_box("cause", d.finding.cause, w, .Hug, big)
+        v.text_box("meaning", d.finding.meaning, w, .Hug, body)
+        v.text_box("sure", match d.finding.sure {
+            .Stated => "The report says this outright."
+            .Likely => "This is the most likely reading of the report."
+            .Unknown => "Nothing in the report settles it."
+        }, w, .Hug, small)
+        heading(mut v, a, "h1", "Evidence")
+        for i in 0..d.finding.clues.len() {
+            v.col_ix(i, ui.Box { w, gap: 2.0 }) { mut v =>
+                v.text_box("line", cold_slab.scrub(d.finding.clues[i].line), w, .Hug, quote)
+                v.text_box("means", d.finding.clues[i].means, w, .Hug, body)
+            }
+        }
+        heading(mut v, a, "h2", "What to try")
+        for i in 0..d.finding.advice.len() { v.text_box("s$i", d.finding.advice[i], w, .Hug, body) }
+        if d.deaths.len() > 1 {
+            heading(mut v, a, "h3", "${d.deaths.len()} deaths")
+            v.col("times", ui.Box { w, gap: 2.0 }) { mut v =>
+                for i in 0..std.num.min(d.deaths.len(), 12) { v.text("t$i", cold_slab.plain_time(d.deaths[i]), small) }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the room
+
+priv fn count_deaths(a: App) -> u64 {
+    let n: u64 = 0
+    for d in a.shelf { n += d.deaths.len() }
+    n
+}
+
+priv fn tally(a: App) -> str {
+    let ways = a.shelf.len()
+    let out = if a.shown is .Examples { "Invented, to show you around" } else if ways == 1 { "All died the same way" } else { "$ways ways to die" }
+    if a.spoiled > 0 { out.push(", ${a.spoiled} unreadable") }
+    out
+}
+
+/// Stone, the pool, and the frame around it all.
+priv fn room(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
+    let k = std.num.max(std.num.max(w / 1680.0, h / 1050.0), 1.0)
+    v.image("ground", ui.Size { w: 1680.0 * k, h: 1050.0 * k }, a.art.of(.Ground))
+    let x: f32 = 0.0
+    let n: u64 = 0
+    while x < w {
+        strip(mut v, a, "pool$n", .Pool, x, h - 84.0, std.num.min(w - x, 1000.0), 84.0, ui.Size { w: 1000.0, h: 84.0 })
+        x += 1000.0
+        n += 1
+    }
+}
+
+priv fn frame(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
+    let long = ui.Size { w: std.num.max(w, 2000.0), h: 24.0 }
+    let tall = ui.Size { w: 34.0, h: std.num.max(h, 1080.0) }
+    strip(mut v, a, "left", .Spine, 0.0, 20.0, 34.0, h - 40.0, tall)
+    strip(mut v, a, "right", .Spine, w - 34.0, 20.0, 34.0, h - 40.0, tall)
+    strip(mut v, a, "above", .Rail, 0.0, 8.0, w, 24.0, long)
+    strip(mut v, a, "below", .Rail, 0.0, h - 26.0, w, 24.0, long)
+    piece(mut v, a, "c1", .Corner, 0.0, 0.0, 150.0, 150.0)
+    piece(mut v, a, "c2", .CornerR, w - 150.0, 0.0, 150.0, 150.0)
+    piece(mut v, a, "c3", .CornerB, 0.0, h - 150.0, 150.0, 150.0)
+    piece(mut v, a, "c4", .CornerBR, w - 150.0, h - 150.0, 150.0, 150.0)
+    piece(mut v, a, "crest", .Crest, w / 2.0 - 260.0, 0.0, 520.0, 160.0)
+}
+
+priv fn panel(mut v: ui.View<Msg>, a: App, x: f32, h: f32) {
+    strip(mut v, a, "p2", .PanelMid, x, PANEL_TOP + 96.0, PANEL_W, h - 156.0, ui.Size { w: PANEL_W, h: std.num.max(h, 900.0) })
+    piece(mut v, a, "p1", .PanelTop, x, PANEL_TOP, PANEL_W, 96.0)
+    piece(mut v, a, "p3", .PanelFoot, x, PANEL_TOP + h - 60.0, PANEL_W, 60.0)
+}
+
+priv fn nobody(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
+    let big = ink(mut v, BONE, 34.0, SERIF, .Center)
+    let small = ink(mut v, DUST, 16.0, SANS, .Center)
+    v.col("empty", ui.Box { w: px(w), h: px(h), align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+        v.text("t", if a.trouble.is_empty() { "Nobody has died" } else { "The morgue is locked" }, big)
+        v.text_box("s", if a.trouble.is_empty() { "No app has crashed on this Mac lately. macOS clears old reports by itself." } else { a.trouble }, px(460.0), .Hug, small)
+        button(mut v, a, "empty", "ex", "See examples", true, .Examples)
+    }
+}
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0B0808, 1.0)), clip_children: true })
+    let size = v.vp()
+    let (w, h) = (size.w, size.h)
+    v.key(ui.KeyIn.Down, ui.Mods {}, .Open(a.open + 1))
+    v.key(ui.KeyIn.Right, ui.Mods {}, .Open(a.open + 1))
+    v.key(ui.KeyIn.Up, ui.Mods {}, .Open(if a.open > 0 { a.open - 1 } else { 0 }))
+    v.key(ui.KeyIn.Left, ui.Mods {}, .Open(if a.open > 0 { a.open - 1 } else { 0 }))
+    v.key(ui.KeyIn.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)
+    v.key(ui.KeyIn.Char { ch: 'r' }, ui.Mods { cmd: true }, .Again)
+    v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
+        room(mut v, a, w, h)
+        frame(mut v, a, w, h)
+        if a.shelf.is_empty() {
+            nobody(mut v, a, w, h)
+            return
+        }
+        let px0 = w - PANEL_W - 40.0
+        let panel_h = h - PANEL_TOP - 34.0
+        let total = "${count_deaths(a)}"
+        let huge = ink(mut v, BONE, 58.0, SERIF, .Left)
+        let mid = ink(mut v, BONE, 25.0, SERIF, .Left)
+        let small = ink(mut v, DUST, 15.0, SANS, .Left)
+        let wide = v.measure_text(total, ui.Font.sized(58.0, SERIF))
+        at(mut v, "n", 56.0, 122.0) { mut v => v.text("t", total, huge) }
+        at(mut v, "n1", 70.0 + wide, 132.0) { mut v => v.text("t", if total == "1" { "crash" } else { "crashes" }, mid) }
+        at(mut v, "n2", 70.0 + wide, 162.0) { mut v => v.text("t", tally(a), small) }
+        if a.shown is .Examples {
+            at(mut v, "b1", px0 - 196.0, 134.0) { mut v => button(mut v, a, "b1", "mine", "Back to this Mac", true, .Mine) }
+        } else {
+            at(mut v, "b1", px0 - 196.0, 134.0) { mut v => button(mut v, a, "b1", "again", "Check again", true, .Again) }
+            at(mut v, "b2", px0 - 346.0, 134.0) { mut v => button(mut v, a, "b2", "ex", "See examples", false, .Examples) }
+        }
+        at(mut v, "w", WALL_X, WALL_Y) { mut v => wall(mut v, a, px0 - WALL_X - 8.0, h - WALL_Y - 60.0) }
+        panel(mut v, a, px0, panel_h)
+        at(mut v, "a", px0 + 40.0, PANEL_TOP + 50.0) { mut v => autopsy(mut v, a, panel_h - 144.0) }
+        at(mut v, "f1", px0 + 30.0, PANEL_TOP + panel_h - 80.0) { mut v => button(mut v, a, "f1", "copy", if a.note.is_empty() { "Copy certificate" } else { a.note }, true, .Copy) }
+        if !a.shelf[a.open].file.is_empty() {
+            at(mut v, "f2", px0 + 214.0, PANEL_TOP + panel_h - 80.0) { mut v => button(mut v, a, "f2", "file", "Show file", false, .Reveal) }
+        }
+    }
+}

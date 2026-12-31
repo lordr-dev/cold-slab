@@ -1,0 +1,57 @@
+/// What the website calls. The report never leaves the page.
+namespace cold_slab.web
+
+@derive(std.Json)
+pub struct Autopsy {
+    pub trouble: str = ""
+    pub app: str = ""
+    pub when: str = ""
+    pub cause: str = ""
+    pub meaning: str = ""
+    pub sure: str = ""
+    pub lines: Vec<str> = []
+    pub means: Vec<str> = []
+    pub advice: Vec<str> = []
+    pub certificate: str = ""
+}
+
+pub fn autopsy(raw: str) -> Autopsy {
+    let r = cold_slab.read(raw) catch { cold_slab.Unreadable { why } => return Autopsy { trouble: why } }
+    let shelf: Vec<cold_slab.Drawer> = []
+    cold_slab.file_away(mut shelf, move r, "")
+    let d = shelf[0]
+    let f = d.finding
+    Autopsy {
+        app: if d.report.version.is_empty() { d.app.clone() } else { "${d.app} ${d.report.version}" }
+        when: cold_slab.plain_time(d.report.when)
+        cause: f.cause.clone()
+        meaning: f.meaning.clone()
+        sure: match f.sure { .Stated => "The report says this outright.", .Likely => "This is the most likely reading of the report.", .Unknown => "Nothing in the report settles it." }
+        lines: [cold_slab.scrub(c.line) for c in f.clues]
+        means: [c.means.clone() for c in f.clues]
+        advice: f.advice.clone()
+        certificate: cold_slab.certificate(d)
+    }
+}
+
+priv fn give(text: str, mut out: [u8]) -> u32 {
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, bytes) }
+    bytes.len().to_u32()
+}
+
+/// Reads the report in `raw` and writes what it found to `out` as JSON, if it fits. Returns its
+/// whole length.
+@export("cs_autopsy")
+pub fn run(raw: [u8], mut out: [u8]) -> u32 {
+    let text = std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => "" }
+    give(std.json.encode(autopsy(text)), mut out)
+}
+
+/// Writes example number `i` to `out`, if it fits. Returns its length, or 0 past the last one.
+@export("cs_example")
+pub fn example(i: u32, mut out: [u8]) -> u32 {
+    let all = cold_slab.examples()
+    if i.to_u64() >= all.len() { return 0 }
+    give(all[i.to_u64()], mut out)
+}

@@ -1,0 +1,54 @@
+/// Drives the real screen without a window.
+namespace cold_slab.app
+
+priv fn ready() -> App {
+    let a = App {}
+    stage(mut a)
+    a
+}
+
+priv fn on(mut a: App, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut a, move m, mut c)
+    move c
+}
+
+test "opening a drawer shows that autopsy" {
+    let a = ready()
+    let w = ui.Scene.open<Msg>(2048, 1220.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    // Drawer 5 is in the second row, under the blood from the first: a press must still land.
+    w.input_with(mut a, .Down { x: 44.0 + 236.0 + 9.0, y: 206.0 + 146.0 + 20.0 }, draw, on)
+    w.input_with(mut a, .Up { x: 44.0 + 236.0 + 9.0, y: 206.0 + 146.0 + 20.0 }, draw, on)
+    assert a.open == 4
+}
+
+test "copying puts a clean certificate on the clipboard" {
+    let a = ready()
+    let c = ui.Cmds.new<Msg>()
+    update(mut a, .Copy, mut c)
+    let text = a.copy ?? ""
+    assert text.starts_with("DEATH CERTIFICATE")
+    assert text.contains("Snapheap")
+    assert a.note == "Copied"
+}
+
+test "asking for a drawer that is not there changes nothing" {
+    let a = ready()
+    let c = ui.Cmds.new<Msg>()
+    update(mut a, .Open(999), mut c)
+    assert a.open == 0
+}
+
+test "it draws with no crashes, with trouble, and in the smallest window" {
+    for trouble in ["", "Could not open the folder."] {
+        let a = App { trouble: trouble.clone() }
+        let c = ui.Cmds.new<Msg>()
+        update(mut a, .Copy, mut c)
+        assert a.copy == .None
+        let w = ui.Scene.open<Msg>(2048, 990.0, 620.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+        assert w.rect_of(ui.key("root").child("empty").child("t")).is_some()
+    }
+}

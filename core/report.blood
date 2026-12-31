@@ -1,0 +1,121 @@
+/// Reads the crash reports macOS writes. A report is one line of JSON about the file, then one
+/// JSON object about the crash.
+namespace cold_slab
+
+/// The report could not be used. `why` is a sentence for the person.
+pub struct Unreadable { pub why: str }
+
+/// One place in the code: a function if the report names it, and the program or library it is in.
+@derive(Eq)
+pub struct Place { pub image: str, pub symbol: str, pub path: str }
+
+/// What a crash report says, with nothing worked out yet. Text that was missing is empty.
+pub struct Report {
+    pub app: str = ""
+    pub version: str = ""
+    pub path: str = ""
+    /// As macOS wrote it: `2026-12-30 00:02:38.00 -0800`.
+    pub when: str = ""
+    pub system: str = ""
+    pub model: str = ""
+    pub exception: str = ""
+    pub signal: str = ""
+    pub subtype: str = ""
+    pub ended_by: str = ""
+    pub ended_code: u64 = 0
+    pub ended_why: str = ""
+    /// Everything the app or its libraries said as they went down.
+    pub last_words: Vec<str> = []
+    pub memory: str = ""
+    pub thrown: bool = false
+    pub translated: bool = false
+    /// The crashed thread, innermost first.
+    pub places: Vec<Place> = []
+}
+
+priv fn text(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+
+priv fn number(v: std.json.Value, key: str) -> Option<u64> {
+    if v.get_view(key) is .Some(x) { x.as_u64() } else { .None }
+}
+
+priv fn flag(v: std.json.Value, key: str) -> bool {
+    if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false }
+}
+
+/// Adds every string inside `v`, however deep.
+priv fn gather(v: std.json.Value, mut out: Vec<str>) {
+    match v {
+        .Str { value } => { if !value.trim().is_empty() { out.push(value.trim()) } }
+        .List { items } => { for x in items.view_of() { gather(x, mut out) } }
+        .Object { values, .. } => { for x in values.view_of() { gather(x, mut out) } }
+        _ => {}
+    }
+}
+
+priv fn places_of(body: std.json.Value) -> Vec<Place> {
+    let out: Vec<Place> = []
+    let .Some(threads) = body.get_view("threads") else { return out }
+    let at = number(body, "faultingThread") ?? 0
+    let .Some(thread) = threads.at_view(at) else { return out }
+    let .Some(frames) = thread.get_view("frames") else { return out }
+    let images = body.get_view("usedImages")
+    for i in 0..std.num.min(frames.len(), 40) {
+        let .Some(f) = frames.at_view(i) else { break }
+        let place = Place { image: "", symbol: text(f, "symbol"), path: "" }
+        if images is .Some(list) {
+            if number(f, "imageIndex") is .Some(ix) {
+                if list.at_view(ix) is .Some(img) {
+                    place.image = text(img, "name")
+                    place.path = text(img, "path")
+                }
+            }
+        }
+        out.push(move place)
+    }
+    out
+}
+
+/// Reads one `.ips` file.
+pub fn read(raw: str) -> Report fails { Unreadable } {
+    let cut = raw.find("\n") catch { NotFound { .. } => fail Unreadable { why: "This file is not a crash report." } }
+    let head = std.json.Value.parse(raw[0..cut]) catch { _ => fail Unreadable { why: "This file is not a crash report." } }
+    if text(head, "bug_type") != "309" { fail Unreadable { why: "This report is about something other than an app crashing." } }
+    let body = std.json.Value.parse(raw[cut + 1..raw.len()]) catch { _ => fail Unreadable { why: "This crash report is damaged or cut short." } }
+    let r = Report {
+        app: text(head, "app_name")
+        version: text(head, "app_version")
+        when: text(head, "timestamp")
+        path: text(body, "procPath")
+        model: text(body, "modelCode")
+        translated: flag(body, "translated")
+        thrown: body.get_view("lastExceptionBacktrace").is_some()
+        places: places_of(body)
+    }
+    if r.app.is_empty() { r.app = text(body, "procName") }
+    if r.app.is_empty() { r.app = "Unknown app" }
+    if body.get_view("osVersion") is .Some(os) {
+        let name = text(os, "train")
+        r.system = if name.is_empty() { text(head, "os_version") } else { name }
+    } else { r.system = text(head, "os_version") }
+    if body.get_view("exception") is .Some(e) {
+        r.exception = text(e, "type")
+        r.signal = text(e, "signal")
+        r.subtype = text(e, "subtype")
+    }
+    if body.get_view("termination") is .Some(t) {
+        r.ended_by = text(t, "namespace")
+        r.ended_code = number(t, "code") ?? 0
+        let said: Vec<str> = []
+        for key in ["indicator", "reasons", "details"] {
+            if t.get_view(key) is .Some(x) { gather(x, mut said) }
+        }
+        r.ended_why = std.text.join(said, "; ")
+    }
+    if body.get_view("asi") is .Some(a) { gather(a, mut r.last_words) }
+    r.memory = text(body, "vmRegionInfo")
+    if r.memory.is_empty() { r.memory = text(body, "vmregioninfo") }
+    r
+}

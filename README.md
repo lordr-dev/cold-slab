@@ -20,7 +20,7 @@ Early version. Needs macOS 15 or newer.
 2. Open it. macOS will refuse, because the app isn't signed with a paid Apple certificate.
 3. In **System Settings > Privacy & Security**, scroll down and press **Open Anyway**.
 
-It has been run on one Intel Mac (macOS 15.8). The Apple silicon half compiles but is untested: [please say how it goes](https://github.com/rajprasad19/cold-slab/issues).
+It has been run on one Intel Mac, and an [automatic check](https://github.com/rajprasad19/cold-slab/actions/workflows/try-download.yml) opens the download on Apple silicon. If it goes wrong on yours, [please open an issue](https://github.com/rajprasad19/cold-slab/issues).
 
 ## What it recognises
 

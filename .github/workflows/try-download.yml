@@ -1,0 +1,48 @@
+# Downloads the newest release and opens it on an Apple silicon Mac, the way a visitor would.
+name: Try the download
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+  push:
+    paths: [.github/workflows/try-download.yml]
+permissions:
+  contents: read
+jobs:
+  apple-silicon:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Get the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uname -m; sw_vers; system_profiler SPDisplaysDataType | head -20
+          tag=$(gh release list -R "$GITHUB_REPOSITORY" -L 1 --json tagName --jq '.[0].tagName')
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p '*.zip' -O app.zip
+          ditto -x -k app.zip .
+          codesign -v --strict "Cold Slab.app"
+          lipo -info "Cold Slab.app/Contents/MacOS/cold-slab"
+          test "$(uname -m)" = arm64
+          mkdir -p out
+      - name: Draw every screen to a file
+        run: |
+          app="$PWD/Cold Slab.app/Contents/MacOS/cold-slab"
+          for i in 0 4 7; do "$app" --picture "$PWD/out/screen-$i.png" $i; done
+          ls -l out
+          test "$(ls out/screen-*.png | wc -l)" -eq 3
+      - name: Open the window and leave it open
+        run: |
+          open -n "Cold Slab.app" --args --examples
+          sleep 15
+          pgrep -fl "Cold Slab.app/Contents/MacOS/cold-slab"
+          screencapture -x out/desktop.png || true
+          pkill -f "Cold Slab.app/Contents/MacOS/cold-slab"
+      - name: Keep any crash report
+        if: always()
+        run: cp ~/Library/Logs/DiagnosticReports/cold-slab*.ips out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: out

@@ -5,6 +5,7 @@ on:
   release:
     types: [published]
   push:
+    branches: [main]
     paths: [.github/workflows/try-download.yml]
 permissions:
   contents: read

@@ -2,6 +2,7 @@
 Package {
     name: "cold_slab.web"
     version: "0.1.0"
+    // Not native code: these are the names the web page calls.
     ffi: Ffi { symbols: ["cs_*"] }
     deps: [Dep { name: "cold_slab" }]
 }

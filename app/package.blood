@@ -3,13 +3,15 @@ Package {
     name: "cold_slab.app"
     version: "0.1.0"
     entry: "cold_slab.app.main"
+    // The window toolkit ships with Blood and calls macOS to draw.
     deps: [
         Dep { name: "cold_slab" },
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
         Dep { name: "ui.app", source: .Blood, allow_ffi: true },
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true },
-        Dep { name: "image", source: .Blood, allow_ffi: true },
+        Dep { name: "image", source: .Blood },
     ]
+    // One small C function, in bundle.c, that finds the pictures and fonts inside the app.
     ffi: .Some { value: Ffi {
         symbols: ["cold_slab_*"]
         common: Link { c_sources: ["bundle.c"], c_flags: ["-std=c23"] }

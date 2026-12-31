@@ -33,9 +33,15 @@ jobs:
       - name: Draw every screen to a file
         run: |
           app="$PWD/Cold Slab.app/Contents/MacOS/cold-slab"
-          for i in 0 4 7; do "$app" --picture "$PWD/out/screen-$i.png" $i; done
+          for i in 0 2 7; do "$app" --picture "$PWD/out/screen-$i.png" $i; done
           ls -l out
           test "$(ls out/screen-*.png | wc -l)" -eq 3
+      - name: Read a freeze report from a folder
+        run: |
+          mkdir -p home/Library/Logs/DiagnosticReports
+          printf 'Date/Time:        2026-12-30 10:00:00.000 +0000\nOS Version:       macOS 15.0 (Build 24A1)\nCommand:          Lanternist\nPath:             /Applications/Lanternist.app/Contents/MacOS/Lanternist\n\nEvent:            hang\n\nHeaviest stack for the main thread of the target process:\n  18  Page.open() + 62 (Lanternist + 13) [0x1]\n  18  __open + 8 (libsystem_kernel.dylib + 1) [0x1]\n' > home/Library/Logs/DiagnosticReports/Lanternist.hang
+          HOME="$PWD/home" "Cold Slab.app/Contents/MacOS/cold-slab" --list | tee out/list.txt
+          grep -q "Lanternist.*froze.*waiting for a disk" out/list.txt
       - name: Open the window and leave it open
         run: |
           open -n "Cold Slab.app" --args --examples

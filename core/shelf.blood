@@ -56,6 +56,19 @@ pub fn short_cause(id: str) -> str {
         "greed" => "Used more than its share"
         "gave-up" => "Gave up on purpose"
         "killed" => "Ended by something else"
+        "freeze-deadlock" => "Froze: deadlock"
+        "freeze-self" => "Froze: stuck on itself"
+        "freeze-other" => "Froze: another program"
+        "freeze-child" => "Froze: its own helper"
+        "freeze-net" => "Froze: the internet"
+        "freeze-disk" => "Froze: waiting on a disk"
+        "freeze-read" => "Froze: no data came"
+        "freeze-sleep" => "Froze: told to wait"
+        "freeze-wait" => "Froze: nothing came"
+        "freeze-busy" => "Froze: too busy"
+        "freeze-crash" => "Froze while crashing"
+        "freeze-missed" => "Froze: cause missed"
+        "freeze-unknown" => "Froze: undetermined"
         _ => "Undetermined"
     }
 }
@@ -94,15 +107,16 @@ pub fn scrub(s: str) -> str {
 /// A plain-text summary to send to whoever makes the app.
 pub fn certificate(d: Drawer) -> str {
     let r = d.report
-    let out = "DEATH CERTIFICATE\n\n"
+    let out = if r.froze { "FREEZE CERTIFICATE\n\n" } else { "DEATH CERTIFICATE\n\n" }
     out.push("App: ${r.app}")
     if !r.version.is_empty() { out.push(" ${r.version}") }
-    out.push("\nDied: ${plain_time(r.when)}\n")
-    if d.deaths.len() > 1 { out.push("Times it died this way: ${d.deaths.len()}\n") }
+    out.push("\n${if r.froze { "Froze" } else { "Died" }}: ${plain_time(r.when)}\n")
+    if r.stuck_for > 0 { out.push("Frozen for: at least ${plain_length(r.stuck_for).replace("about ", "")}\n") }
+    if d.deaths.len() > 1 { out.push("Times it ${if r.froze { "froze" } else { "died" }} this way: ${d.deaths.len()}\n") }
     if !r.system.is_empty() { out.push("System: ${r.system}\n") }
     if !r.model.is_empty() { out.push("Mac: ${r.model}\n") }
     let sure = match d.finding.sure { .Stated => "stated in the report", .Likely => "likely", .Unknown => "not known" }
-    out.push("\nCause of death: ${d.finding.cause} ($sure)\n${d.finding.meaning}\n\nEvidence\n")
+    out.push("\n${if r.froze { "Why it froze" } else { "Cause of death" }}: ${d.finding.cause} ($sure)\n${d.finding.meaning}\n\nEvidence\n")
     for c in d.finding.clues { out.push("- ${c.line}\n  ${c.means}\n") }
     let steps: u64 = 0
     for p in r.places {

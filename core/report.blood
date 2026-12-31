@@ -1,4 +1,4 @@
-/// Reads the crash reports macOS writes. A report is one line of JSON about the file, then one
+/// Reads the reports macOS writes when an app crashes. `freeze.blood` reads the other kind. A crash report is one line of JSON about the file, then one
 /// JSON object about the crash.
 namespace cold_slab
 
@@ -24,12 +24,19 @@ pub struct Report {
     pub ended_by: str = ""
     pub ended_code: u64 = 0
     pub ended_why: str = ""
-    /// Everything the app or its libraries said as they went down.
+    /// Everything the app or its libraries said as they went down. For a freeze, what it was
+    /// waiting for.
     pub last_words: Vec<str> = []
     pub memory: str = ""
     pub thrown: bool = false
     pub translated: bool = false
-    /// The crashed thread, innermost first.
+    /// It stopped answering, rather than crashed. The next two are only for that.
+    pub froze: bool = false
+    /// Seconds it had been frozen when macOS took notes. 0 if the report does not say.
+    pub stuck_for: u64 = 0
+    /// The report says it was working the whole time.
+    pub running: bool = false
+    /// The crashed or frozen thread, innermost first.
     pub places: Vec<Place> = []
 }
 
@@ -78,11 +85,12 @@ priv fn places_of(body: std.json.Value) -> Vec<Place> {
     out
 }
 
-/// Reads one `.ips` file.
+/// Reads one `.ips` or `.hang` file.
 pub fn read(raw: str) -> Report fails { Unreadable } {
-    let cut = raw.find("\n") catch { NotFound { .. } => fail Unreadable { why: "This file is not a crash report." } }
-    let head = std.json.Value.parse(raw[0..cut]) catch { _ => fail Unreadable { why: "This file is not a crash report." } }
-    if text(head, "bug_type") != "309" { fail Unreadable { why: "This report is about something other than an app crashing." } }
+    if is_freeze(raw) { return read_freeze(raw)? }
+    let cut = raw.find("\n") catch { NotFound { .. } => fail Unreadable { why: "This file is not a crash or freeze report." } }
+    let head = std.json.Value.parse(raw[0..cut]) catch { _ => fail Unreadable { why: "This file is not a crash or freeze report." } }
+    if text(head, "bug_type") != "309" { fail Unreadable { why: "This report is about something other than an app crashing or freezing." } }
     let body = std.json.Value.parse(raw[cut + 1..raw.len()]) catch { _ => fail Unreadable { why: "This crash report is damaged or cut short." } }
     let r = Report {
         app: text(head, "app_name")

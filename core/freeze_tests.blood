@@ -1,0 +1,108 @@
+namespace cold_slab
+
+/// A freeze report with `steps` innermost last, and `note` beside the main thread.
+priv fn hang(steps: [str], note: str) -> str {
+    let all = ""
+    for s in steps { all.push("  18  $s\n") }
+    "Date/Time:        2024-04-18 10:32:14.252 +0200\nOS Version:       macOS 14.4 (Build 23E214)\nCommand:          Test\nPath:             /Applications/Test.app/Contents/MacOS/Test\nVersion:          3.6 (3.6.16)\n\nEvent:            hang\nDuration:         6.64s\nDuration Sampled: 1.80s (process was unresponsive for 5 seconds before sampling)\nSteps:            18 (100ms sampling interval)\n\nHardware model:   iMacPro1,1\n\n\nHeaviest stack for the main thread of the target process:\n$all\nProcess:          Test [77]\n\n  Thread 0x532b9a    DispatchQueue \"com.apple.main-thread\"(1)    17 samples (1-17)\n  17  start + 2224 (dyld + 24664) [0x182fc9058] 1-17\n$note\n\n  Thread 0x532b9b    17 samples (1-17)\n        *17  ??? (kernel + 1) [0x1] (blocked by turnstile waiting for otherd [9]) 1-17\n\n  Binary Images:\n   0x1 - 0x2  com.x.Test 3.6 (3.6.16) <E4D6E3C8> /Applications/Test.app/Contents/MacOS/Test\n   0x3 - 0x4  com.x.Guest 1 <E4D6E3C9> /Library/Input Methods/Guest.bundle/Contents/MacOS/Guest\n"
+}
+
+priv fn why(steps: [str], note: str) -> Finding { examine(read(hang(steps, note)) catch { Unreadable { why } => { assert why == ""; Report {} } }) }
+
+test "the facts at the top of a freeze report are read" {
+    let r = read(hang(["start + 1942 (dyld + 25446) [0x7ff818281366]", "-[Sheet draw] + 62 (Sheet.m:966,27 in Test + 1375423) [0x7ff81be60cbf]"], ""))?
+    assert r.froze && r.app == "Test" && r.version == "3.6" && r.system == "macOS 14.4" && r.model == "iMacPro1,1"
+    assert r.stuck_for == 5 && plain_time(r.when) == "18 April 2024, 10:32"
+    assert r.places.len() == 2 && r.places[0].symbol == "-[Sheet draw]" && r.places[0].image == "Test"
+    assert r.places[0].path == "/Applications/Test.app/Contents/MacOS/Test"
+}
+
+priv const RUN: str = "-[NSApplication run] + 586 (AppKit + 194057) [0x1]"
+
+test "each kind of freeze is recognised" {
+    assert why([RUN, "-[Sheet draw] + 62 (Test + 13) [0x1]"], "").id == "freeze-busy"
+    assert why([RUN, "Sheet.save() + 62 (Test + 13) [0x1]", "__psynch_cvwait + 8 (libsystem_kernel.dylib + 17676) [0x1]"], "").id == "freeze-self"
+    assert why([RUN, "SSL_read + 6 (libssl + 13) [0x1]", "read + 8 (libsystem_kernel.dylib + 1) [0x1]"], "").id == "freeze-net"
+    assert why([RUN, "-[NSConcreteFileHandle readDataOfLength:] + 6 (Foundation + 13) [0x1]", "read + 8 (libsystem_kernel.dylib + 1) [0x1]"], "").id == "freeze-read"
+    assert why([RUN, "__getattrlist + 8 (libsystem_kernel.dylib + 1) [0x1]"], "").id == "freeze-disk"
+    assert why([RUN, "+[NSThread sleepForTimeInterval:] + 6 (Foundation + 13) [0x1]", "__semwait_signal + 10 (libsystem_kernel.dylib + 1) [0x1]"], "").id == "freeze-sleep"
+    assert why([RUN, "xpc_connection_send_message_with_reply_sync + 6 (libxpc.dylib + 13) [0x1]", "mach_msg_trap + 10 (libsystem_kernel.dylib + 1) [0x1]"], "").id == "freeze-other"
+    assert why([RUN, "__select + 10 (libsystem_kernel.dylib + 1) [0x1]"], "").id == "freeze-wait"
+    assert why([RUN, "_DPSNextEvent + 864 (AppKit + 256786) [0x1]", "__CFRunLoopServiceMachPort + 1 (CoreFoundation + 1) [0x1]", "mach_msg_trap + 10 (libsystem_kernel.dylib + 1) [0x1]"], "").id == "freeze-missed"
+    assert why([RUN, "_sigtramp + 1 (libsystem_platform.dylib + 1) [0x1]", "handler + 1 (Test + 1) [0x1]"], "").id == "freeze-crash"
+    assert why([RUN, "??? (<D5482DD8-C913> + 1) [0x1]"], "").id == "freeze-unknown"
+    assert why([], "").sure == .Unknown
+}
+
+test "what macOS says it was waiting for comes before what its last step suggests" {
+    let steps = ["-[NSApplication run] + 586 (AppKit + 194057) [0x1]", "mach_msg_trap + 10 (libsystem_kernel.dylib + 1) [0x1]"]
+    let other = why(steps, "   *17  ??? (kernel + 5) [0xf] (blocked by turnstile waiting for coreaudiod [3059] [unique pid 102795]) 1-17")
+    assert other.id == "freeze-other" && other.sure == .Stated && other.meaning.contains("coreaudiod")
+    assert other.clues[0].line == "blocked by turnstile waiting for coreaudiod [3059]"
+    let itself = why(steps, "   *17  ??? (kernel + 5) [0xf] (blocked by turnstile with priority 47 waiting for Test (Test Pro) [97] thread 0x1a2b) 1-17")
+    assert itself.id == "freeze-self" && itself.sure == .Stated
+    let started = why(steps, "   *17  ??? (kernel + 5) [0xf] (blocked by turnstile waiting for launchd [1] send port name \"com.apple.midiserver\" in domain 2) 1-17")
+    assert started.meaning.contains("com.apple.midiserver")
+    assert why(steps, "   *17  ??? (kernel + 5) [0xf] (blocked by wait4 on any child process) 1-17").id == "freeze-child"
+    assert why(steps, "   *17  ??? (kernel + 5) [0xf] (blocked by turnstile waiting for this thread - part of a deadlock) 1-17").id == "freeze-deadlock"
+}
+
+test "the kernel is not called another program" {
+    let f = why(["Repo.write() + 1 (Test + 1) [0x1]", "sync + 8 (libsystem_kernel.dylib + 1) [0x1]"], "   *17  ??? (apfs + 5) [0xf] (blocked by turnstile with priority 81 waiting for kernel_task [0] thread 0x64) 1-17")
+    assert f.id == "freeze-disk"
+}
+
+test "a deadlock somewhere else on the Mac is not blamed on this app" {
+    let raw = hang(["-[Sheet draw] + 62 (Test + 13) [0x1]"], "")
+    assert examine(read("$raw\nBlocked by Deadlock: 1 task - Othello [5]\n")?).id == "freeze-busy"
+    assert examine(read("$raw\nBlocked by Deadlock: 2 tasks - Othello [5], Test (Test Pro) [77]\n")?).id == "freeze-deadlock"
+}
+
+test "the inside of macOS is not mistaken for the app's last step" {
+    let r = read(hang(["Sheet.load() + 62 (Test + 13) [0x1]", "read + 8 (libsystem_kernel.dylib + 1) [0x1]\n *18  psynch_cvcontinue + 0 (pthread + 193) [0xff]"], ""))?
+    assert r.places.len() == 2 && r.places[0].symbol == "read"
+}
+
+test "the app's own last step is shown, past the parts every app has" {
+    let f = why(["Shelf.sync() + 1 (Test + 1) [0x1]", "std::__1::mutex::lock() + 9 (Test + 13) [0x1]", "__psynch_mutexwait + 8 (libsystem_kernel.dylib + 1) [0x1]"], "")
+    assert f.clues[1].line == "Stopped in Test, at Shelf.sync()"
+    assert f.clues[2].line == "Unresponsive for 5 seconds"
+}
+
+test "an add-on in the way is named" {
+    let f = why(["guest_poll + 1 (Guest + 1) [0x1]", "__psynch_cvwait + 8 (libsystem_kernel.dylib + 1) [0x1]"], "")
+    assert f.advice[0].contains("Guest, or remove it")
+}
+
+test "without a summary, the tree under the main thread is followed down" {
+    let tree = "Date/Time: 2024-04-18 10:32:14\nCommand: Test\nEvent: hang\nProcess: Test [77]\n  Thread 0x5 DispatchQueue \"com.apple.main-thread\"(1)\n  17  start + 2 (dyld + 2) [0x1] 1-17\n    17  main + 2 (Test + 2) [0x1] 1-17\n      17  Sheet.a() + 2 (Test + 2) [0x1] 1-17\n        12  Sheet.b() + 2 (Test + 2) [0x1] (running) 1-12\n        5   Sheet.c() + 2 (Test + 2) [0x1] 13-17\n"
+    let r = read(tree)?
+    assert r.places.len() == 4 && r.places[0].symbol == "Sheet.b()" && r.running
+}
+
+test "other kinds of report, and scraps of one, are handled" {
+    assert (try { let _ = read("Date/Time: 2024\nCommand: Test\nEvent: disk writes\n")?; "" } catch { Unreadable { why } => why }) == "This report is about something other than an app crashing or freezing."
+    for raw in ["Date/Time:\nEvent: hang", "Date/Time: x\nEvent: hang\nHeaviest stack for the main thread of the target process:", "Date/Time: x\nEvent: hang\nHeaviest stack for the main thread of the target process:\n  9  é (\n  9 )\n 9", "Date/Time: x\nEvent: hang\nProcess:\nProcess: a\ncom.apple.main-thread (blocked by \nBinary Images:\n> /"] {
+        let f = examine(read(raw)?)
+        assert !f.clues.is_empty() && !f.advice.is_empty()
+    }
+}
+
+test "every kind of freeze has a short form for the tag" {
+    for id in ["deadlock", "self", "other", "child", "net", "disk", "read", "sleep", "wait", "busy", "crash", "missed", "unknown"] {
+        assert short_cause("freeze-$id").starts_with("Froze")
+        assert short_cause("freeze-$id").len() <= 25
+    }
+}
+
+test "a freeze gets its own kind of certificate, and never shares a drawer with a crash" {
+    let shelf: Vec<Drawer> = []
+    for raw in examples() { file_away(mut shelf, read(raw)?, "") }
+    assert shelf[2].app == "Mossgather" && shelf[2].finding.id == "freeze-deadlock"
+    let paper = certificate(shelf[2])
+    assert paper.starts_with("FREEZE CERTIFICATE") && paper.contains("Frozen for: at least 4 minutes") && !paper.contains("Died")
+}
+
+test "lengths of time read like a person wrote them" {
+    assert plain_length(1) == "1 second" && plain_length(45) == "45 seconds" && plain_length(229) == "about 4 minutes" && plain_length(13107) == "about 4 hours"
+}

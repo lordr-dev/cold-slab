@@ -1,0 +1,340 @@
+/// Reads the reports macOS writes when an app stops answering, and works out what it was stuck on.
+/// They are plain text: facts at the top, then what every part of the app was doing.
+namespace cold_slab
+
+/// A copy of `raw` from `from` to `to`, or a little less if that would cut a letter in half.
+priv fn section(raw: str, from: u64, to: u64) -> str {
+    raw[from..std.num.max(from, raw.floor_char_boundary(std.num.min(to, raw.len())))].clone()
+}
+
+priv fn seek(s: str, needle: str, from: u64) -> Option<u64> {
+    let at = s.find_from(needle, from) catch { NotFound { .. } => return .None }
+    .Some(at)
+}
+
+/// `s` in two, either side of the last `sep`.
+priv fn parted(s: str, sep: str) -> Option<std.text.Pair> {
+    let pair = std.text.rsplit_once(s, sep) catch { NotFound { .. } => return .None }
+    .Some(move pair)
+}
+
+/// The value of the first `key:` line in `s`, or nothing.
+priv fn field(s: str, key: str) -> str {
+    for line in s.split("\n") {
+        let t = line.trim()
+        if t.starts_with("$key:") { return t[key.len() + 1..t.len()].trim() }
+    }
+    ""
+}
+
+/// `s` up to the first `end`, or all of it.
+priv fn before(s: str, end: str) -> str {
+    let at = s.find(end) catch { NotFound { .. } => return s.clone() }
+    s[0..at].trim()
+}
+
+/// The whole number `s` starts with.
+priv fn leading(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..std.num.min(s.len(), 12) {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { break }
+        n = n * 10 + (b - '0').to_u64()
+    }
+    n
+}
+
+/// One line of a stack: `18  -[NSView layout] + 62 (AppKit + 1375423) [0x7ff81be60cbf]`.
+/// The count at the front is how often macOS saw the app there. A star marks the inside of macOS,
+/// past the last thing the app did, so those lines are left out.
+priv fn step(line: str) -> Option<Place> {
+    let s = line.trim()
+    while s.starts_with(">") { s = s[1..s.len()].trim() }
+    if leading(s) == 0 { return .None }
+    let gap = s.find(" ") catch { NotFound { .. } => return .None }
+    s = before(s[gap..s.len()].trim(), " [0x")
+    let image = ""
+    if s.ends_with(")") {
+        if parted(s, " (") is .Some(pair) {
+            image = pair.after[0..pair.after.len() - 1].clone()
+            // `Torrent.mm:966,27 in Transmission + 4400`, when the report knows the line of code.
+            if parted(image, " in ") is .Some(inner) { image = inner.after.clone() }
+            if parted(image, " + ") is .Some(inner) { image = inner.before.clone() }
+            s = pair.before.clone()
+        }
+    }
+    if parted(s, " + ") is .Some(inner) { s = inner.before.clone() }
+    if s.starts_with("???") || s.starts_with("<") { s = "" }
+    // An unnamed library shows up as a long id in angle brackets.
+    if image.starts_with("<") { image = "" }
+    .Some(Place { image, symbol: s, path: "" })
+}
+
+priv fn indent_of(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && (line.byte(n) == ' ' || line.byte(n) == '>') { n += 1 }
+    n
+}
+
+/// What the main thread was doing, innermost first. That thread draws the windows and hears clicks.
+priv fn stuck_places(raw: str, main: str) -> Vec<Place> {
+    let out: Vec<Place> = []
+    let head = "Heaviest stack for the main thread of the target process:"
+    if seek(raw, head, 0) is .Some(at) {
+        for line in section(raw, at + head.len(), at + 200_000).split("\n") {
+            if line.trim().is_empty() && out.is_empty() { continue }
+            if step(line) is .Some(p) { out.push(move p) } else if line.trim().starts_with("<") || line.trim().starts_with("*") { continue } else { break }
+        }
+    }
+    if out.is_empty() {
+        // Follow the tree down for as long as it goes deeper.
+        let deep: u64 = 0
+        for line in main.split("\n") {
+            if step(line) is .Some(p) {
+                let n = indent_of(line)
+                if !out.is_empty() && n <= deep { break }
+                deep = n
+                out.push(move p)
+            } else if !out.is_empty() { break }
+        }
+        // Pasting can flatten the tree. A step or two without it says nothing.
+        if out.len() < 4 { out = [] }
+    }
+    out.reverse()
+    out
+}
+
+/// The part of the report about the app's main thread.
+priv fn main_thread(raw: str) -> str {
+    let from: u64 = 0
+    if seek(raw, "\nProcess:", 0) is .Some(at) { from = at }
+    let key = raw.find_from("com.apple.main-thread", from) catch { NotFound { .. } => return "" }
+    let end = std.num.min(raw.len(), key + 400_000)
+    for mark in ["\n  Thread 0x", "\nThread 0x", "Binary Images:"] {
+        if seek(raw, mark, key) is .Some(at) { end = std.num.min(end, at) }
+    }
+    section(raw, key, end)
+}
+
+/// Fills in where each library is kept, from the list at the end of the app's part of the report.
+priv fn find_paths(raw: str, mut places: Vec<Place>) {
+    let at = raw.find("Binary Images:") catch { NotFound { .. } => return }
+    let end = std.num.min(raw.len(), at + 200_000)
+    if seek(raw, "\nProcess:", at) is .Some(next) { end = std.num.min(end, next) }
+    for line in section(raw, at, end).split("\n") {
+        let pair = std.text.rsplit_once(line, "> ") catch { NotFound { .. } => continue }
+        let path = pair.after.trim()
+        if !path.starts_with("/") { continue }
+        let name = last_part(path)
+        for i in 0..places.len() { if places[i].image == name { places[i].path = path.clone() } }
+    }
+}
+
+pub fn is_freeze(raw: str) -> bool { raw.trim().starts_with("Date/Time:") }
+
+/// Reads one `.hang` file.
+pub fn read_freeze(raw: str) -> Report fails { Unreadable } {
+    let top = section(raw, 0, seek(raw, "Heaviest stack", 0) ?? 6000)
+    if std.text.ascii_lower_str(field(top, "Event")) != "hang" { fail Unreadable { why: "This report is about something other than an app crashing or freezing." } }
+    let r = Report {
+        froze: true
+        app: before(before(field(top, "Command"), " ("), " [")
+        version: before(field(top, "Version"), " (")
+        path: field(top, "Path")
+        when: field(top, "Date/Time")
+        system: before(field(top, "OS Version"), " (").replace("Mac OS X", "macOS")
+        model: field(top, "Hardware model")
+    }
+    if r.app.is_empty() { r.app = last_part(r.path) }
+    if r.app.is_empty() { r.app = "Unknown app" }
+    if r.version.starts_with("???") { r.version = "" }
+    // `Unresponsive for 229 seconds before sampling`, worded two ways.
+    if seek(std.text.ascii_lower_str(top), "unresponsive for ", 0) is .Some(at) { r.stuck_for = leading(top[at + 17..top.len()]) }
+    let main = main_thread(raw)
+    r.places = stuck_places(raw, main)
+    find_paths(raw, mut r.places)
+    let running: u64 = 0
+    for line in main.split("\n") {
+        let at = line.find("(blocked by ") catch { NotFound { .. } => { if line.contains(" (running)") { running += 1 }; continue } }
+        // The note runs to the last bracket on the line, and can have brackets of its own.
+        let note = if parted(section(line, at + 1, line.len()), ")") is .Some(pair) { pair.before.clone() } else { section(line, at + 1, line.len()) }
+        r.last_words.push(before(before(note, " thread 0x"), " [unique pid"))
+    }
+    r.running = running > 0 && r.last_words.is_empty()
+    // macOS lists every deadlock it saw on the whole Mac, so it only counts if it names this app.
+    for line in raw.split("\n") {
+        if !line.trim().starts_with("Blocked by Deadlock:") { continue }
+        if line.contains("- ${r.app} ") || line.contains(", ${r.app} ") { r.last_words.push(brief(line.trim())); break }
+    }
+    r
+}
+
+/// Who `blocked by turnstile waiting for coreaudiod [3059] …` was waiting for.
+priv fn waited_for(note: str) -> str {
+    let rest = ""
+    for key in ["waiting for ", "owned by "] {
+        if !rest.is_empty() { break }
+        if seek(note, key, 0) is .Some(at) { rest = note[at + key.len()..note.len()].clone() }
+    }
+    let who = before(before(rest, " ["), " (")
+    // launchd starts things on demand, so the name after it is the one that matters.
+    if who == "launchd" && rest.contains("\"") { return rest.split("\"")[1].clone() }
+    who
+}
+
+/// Steps that only wait. If the last step is one of these, the app was not working on anything.
+priv const WAITS: [str; 24] = [
+    "__psynch_", "semaphore_wait", "semaphore_timedwait", "__ulock_wait", "mach_msg", "kevent", "__semwait_signal", "__select", "select", "poll", "__wait4", "semop", "sem_wait",
+    "_dispatch_", "_pthread_cond_wait", "pthread_cond", "_pthread_mutex", "read", "__recvfrom", "recvfrom", "__connect", "swtch_pri", "thread_switch", "__sigsuspend",
+]
+
+priv const DISK: [str; 22] = [
+    "open", "__open", "open_nocancel", "__open_nocancel", "stat64", "lstat64", "stat", "lstat", "fstatat64", "__getattrlist", "getattrlist", "getattrlistbulk", "getdirentries64", "__getdirentries64",
+    "sync", "fsync", "__fcntl", "pread", "write", "pwrite", "__rename", "unlink",
+]
+
+priv fn is_one_of(s: str, names: [str]) -> bool {
+    for n in names { if s == n { return true } }
+    false
+}
+
+priv fn starts_like(s: str, names: [str]) -> bool {
+    for n in names { if s.starts_with(n) { return true } }
+    false
+}
+
+/// Whether one of the last `reach` steps has one of `needles` in its name.
+priv fn near(r: Report, reach: u64, needles: [str]) -> bool {
+    for i in 0..std.num.min(r.places.len(), reach) {
+        for n in needles { if r.places[i].symbol.contains(n) { return true } }
+    }
+    false
+}
+
+priv const NET: [str; 14] = [
+    "SSL_read", "SSL_connect", "SSL_write", "getaddrinfo", "gethostbyname", "res_send", "recvfrom", "__connect", "sendSynchronousRequest", "reqwest::blocking", "curl_easy_perform", "curl_multi", "SCNetworkReachabilityGetFlags", "tcp_connect",
+]
+
+priv const LATER: str = "Give it a minute before you force it to quit. Some freezes end by themselves."
+priv const TELL: str = "This is a bug in the app. Send its makers the certificate."
+
+/// `about 4 minutes` out of 229 seconds.
+pub fn plain_length(seconds: u64) -> str {
+    if seconds == 1 { return "1 second" }
+    if seconds < 90 { return "$seconds seconds" }
+    if seconds < 5400 { return "about ${(seconds + 30) / 60} minutes" }
+    "about ${(seconds + 1800) / 3600} hours"
+}
+
+priv fn unsettled(line: str, means: str, meaning: str) -> Finding {
+    made("freeze-unknown", .Unknown, "Undetermined", meaning, line, means, [LATER, "If it keeps freezing, send its makers the certificate."])
+}
+
+/// What the report states outright about what the app was waiting for.
+priv fn by_note(r: Report) -> Option<Finding> {
+    for w in r.last_words {
+        if !std.text.ascii_lower_str(w).contains("deadlock") { continue }
+        return .Some(made("freeze-deadlock", .Stated, "Its parts were waiting for each other", "One part of the app could not go on until another finished, and that one was waiting for the first. This is called a deadlock, and it never ends by itself.", w, "macOS checked who was waiting for whom, and it went in a circle.", ["Force quitting was the right thing to do.", "Update the app.", TELL]))
+    }
+    for w in r.last_words {
+        if w.contains("on any child process") {
+            return .Some(made("freeze-child", .Stated, "It was waiting for a program it had started", "The app started another program and stopped answering you until that one finished.", w, "A child process is a program started by the app.", [LATER, "Update the app.", TELL]))
+        }
+        let who = waited_for(w)
+        // The kernel is macOS itself. The last step says more about what was asked of it.
+        if who.is_empty() || who == "this thread" || who == "kernel_task" { continue }
+        if who == r.app || who == last_part(r.path) || w.contains("owned by this process") {
+            return .Some(made("freeze-self", .Stated, "It was waiting for another part of itself", "The part of the app that answers your clicks stopped to wait for work elsewhere in the app, and that work did not finish.", w, "The report names the app itself as what it was waiting for.", [LATER, "Update the app.", TELL]))
+        }
+        return .Some(made("freeze-other", .Stated, "It was waiting for another program", "The app asked $who for something, and could not go on until it answered.", w, "$who is a separate program, or a part of macOS.", ["If you know $who as an app, quit it. Otherwise restart your Mac, which restarts it too.", "Update the app.", "If it keeps freezing, send the app's makers the certificate."]))
+    }
+    .None
+}
+
+/// What the last step says, when the report does not spell it out.
+priv fn by_step(r: Report) -> Finding {
+    if r.places.is_empty() { return unsettled("No steps recorded for the main thread", "This is the part of the app that answers your clicks.", "This report does not show what the app was doing, and a guess would not help you.") }
+    let last = r.places[0].symbol.clone()
+    let line = if last.is_empty() { "Last step without a name" } else { "Last step: $last" }
+    if near(r, 12, ["_sigtramp"]) {
+        return made("freeze-crash", .Likely, "It was already crashing", "Something went wrong in the app, and it froze while it was dealing with that.", "Last steps include _sigtramp", "macOS runs this step when a program has just hit a serious mistake.", ["Look for a crash from the same moment.", "Update the app.", TELL])
+    }
+    if near(r, 40, NET) && starts_like(last, WAITS) {
+        return made("freeze-net", .Likely, "It was waiting for the internet", "The app stopped to wait for an answer over the network instead of letting you carry on.", line, "The steps before this one are the kind that talk to a server.", ["Check your connection, and your VPN if you use one.", "Update the app.", TELL])
+    }
+    if near(r, 12, ["_reply_sync", "SYNCHRONOUS_REPLY", "AESendMessage", "_AESend"]) {
+        return made("freeze-other", .Likely, "It was waiting for another program", "The app asked another program, or a part of macOS, for something and could not go on until it answered. The report does not say which one.", line, "It had sent a question and was waiting for the reply.", ["Restart your Mac, which restarts the other program too.", "Update the app.", TELL])
+    }
+    if is_one_of(last, DISK) {
+        return made("freeze-disk", .Likely, "It was waiting for a disk", "The app asked for a file and stopped until the disk answered.", line, "This step asks macOS for something on a disk.", ["If the file is on a network drive, a USB disk or in iCloud, copy it to this Mac first.", "Check that your disk is not full.", TELL])
+    }
+    if last == "read" || last == "read_nocancel" || last == "__read_nocancel" {
+        return made("freeze-read", .Likely, "It was waiting for data", "The app asked for data and stopped until it arrived. It could have been coming from a file or from another program.", line, "This step waits until there is something to read.", ["If you were opening a file from a network drive or a USB disk, copy it to this Mac first.", LATER, TELL])
+    }
+    let looped = near(r, 3, ["nextEventMatching", "_DPSNextEvent"]) || last.starts_with("mach_msg") && near(r, 13, ["nextEventMatching", "_DPSNextEvent", "RunCurrentEventLoopInMode", "ReceiveNextEvent"])
+    if looped {
+        return made("freeze-missed", .Unknown, "It had started answering again", "The app had stopped answering, but by the time macOS looked it was waiting for your next click as usual. The report missed the cause.", line, "This is what an app does when it has nothing to do.", ["If it froze only once, you can ignore this.", "If it keeps freezing, send its makers the certificate."])
+    }
+    if last == "__semwait_signal" && near(r, 4, ["sleep"]) {
+        return made("freeze-sleep", .Likely, "It told itself to wait", "The app paused on purpose, in the part that should have been answering your clicks.", line, "The step before this one is a timed pause.", [LATER, "Update the app.", TELL])
+    }
+    if starts_like(last, WAITS) && !starts_like(last, ["mach_msg", "poll", "select", "__select", "__semwait", "semop", "sem_wait"]) {
+        return made("freeze-self", .Likely, "It was waiting for its own background work", "The part of the app that answers your clicks stopped to wait for something it had going on in the background, and that had not finished.", line, "This step waits until another part of the app says it is done.", [LATER, "Update the app.", TELL])
+    }
+    if starts_like(last, WAITS) || r.places[0].image == "libsystem_kernel.dylib" {
+        return made("freeze-wait", .Likely, "It was waiting for something that did not come", "The app stopped to wait instead of answering your clicks. The report does not say what it was waiting for.", line, "This step only waits.", [LATER, "Update the app.", TELL])
+    }
+    if r.places[0].image.is_empty() {
+        return unsettled(line, "The report could not name the code the app was in.", "The report shows where the app was, but only as numbers, so it does not say what it was doing.")
+    }
+    made("freeze-busy", if r.running { .Stated } else { .Likely }, "It was too busy to answer you", "The part of the app that answers your clicks was still working on something else, so your clicks had to wait.", if r.running { "Main thread: running" } else { line }, if r.running { "It was working the whole time, not waiting for anything." } else if last.is_empty() { "The step was in ${r.places[0].image}, and not in the part of macOS that apps wait in." } else { "This step does work. It does not wait for anything." }, [LATER, "If one large file or one screen sets it off, try without it.", TELL])
+}
+
+/// Parts of a programming language that are built into every app and say nothing about this one.
+priv fn is_plumbing(symbol: str) -> bool {
+    for n in ["runtime.", "std::", "std3sys", "ondvar", "ondition", "park", "utex", "::wait", "pthread_", "tbb::", "CreateExecutionEnvironment", "JavaMain"] { if symbol.contains(n) { return true } }
+    false
+}
+
+/// The step in the app's own code nearest to where it stopped.
+priv fn own_step(r: Report) -> Option<Place> {
+    let home = bundle_of(r.path)
+    // Failing that, a library the app brought with it.
+    let near_miss: Option<Place> = .None
+    for p in r.places {
+        if p.symbol.is_empty() || p.symbol == "main" || p.symbol == "start" || is_plumbing(p.symbol) { continue }
+        let own = p.image == r.app || p.image == last_part(r.path)
+        if own { return .Some(p.clone()) }
+        if near_miss is .None && !home.is_empty() && p.path.starts_with(home) { near_miss = .Some(p.clone()) }
+    }
+    near_miss
+}
+
+/// The first add-on on the way in, if there is one.
+priv fn guest_in(r: Report) -> Option<Place> {
+    let home = bundle_of(r.path)
+    if home.is_empty() { return .None }
+    for p in r.places {
+        if is_gap(p) || is_system(p.path) || p.path.starts_with(home) { continue }
+        if is_plug_in(p.path) { return .Some(p.clone()) }
+    }
+    .None
+}
+
+priv fn thaw(r: Report) -> Finding {
+    let f = by_note(r) ?? by_step(r)
+    if own_step(r) is .Some(p) {
+        f.clues.push(Clue { line: "Stopped in ${p.image}, at ${p.symbol}", means: "This is the last step in the app's own code. It shows its makers where to look." })
+    }
+    if r.stuck_for > 0 {
+        f.clues.push(Clue { line: "Unresponsive for ${r.stuck_for} seconds", means: "It had been frozen for ${plain_length(r.stuck_for)} when macOS took notes." })
+    }
+    if guest_in(r) is .Some(p) {
+        f.clues.push(Clue { line: "Passed through ${p.image}", means: "This is not part of the app or of macOS. It looks like a plug-in or an add-on." })
+        f.advice = ["Update ${p.image}, or remove it, then try again.", "If the app still freezes without it, send the app's makers the certificate."]
+    } else if is_system(r.path) {
+        f.advice = ["This is part of macOS, so there is nothing to reinstall. Restart your Mac.", "If it keeps happening, install any macOS update that is waiting."]
+    }
+    for i in 0..f.clues.len() { f.clues[i].line = brief(f.clues[i].line) }
+    f
+}

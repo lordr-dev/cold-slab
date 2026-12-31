@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds Cold Slab.app: ./make-app.sh [folder] [universal]. Run it on a Mac with Blood 0.0.27 on the PATH.
+# Builds Cold Slab.app: ./make-app.sh [folder] [universal]. Run it on a Mac with Blood 0.0.28 on the PATH.
 # Run the universal build on an Intel Mac: the Intel half is a plain build for this machine.
 set -eu
 cd "$(dirname "$0")"
@@ -35,8 +35,8 @@ cat > "$app/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>cold-slab</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.2.0</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

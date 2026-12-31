@@ -51,16 +51,16 @@ test "a plug-in is named, the app's own code and macOS are not" {
 }
 
 test "files that are not crash reports are turned away in plain words" {
-    assert refusal("") == "This file is not a crash report."
-    assert refusal("hello\nworld") == "This file is not a crash report."
-    assert refusal("{\"bug_type\":\"288\"}\n{}") == "This report is about something other than an app crashing."
+    assert refusal("") == "This file is not a crash or freeze report."
+    assert refusal("hello\nworld") == "This file is not a crash or freeze report."
+    assert refusal("{\"bug_type\":\"288\"}\n{}") == "This report is about something other than an app crashing or freezing."
     assert refusal("{\"bug_type\":\"309\"}\n{\"a\":") == "This crash report is damaged or cut short."
 }
 
 test "deaths of the same kind share a drawer" {
     let shelf: Vec<Drawer> = []
     for raw in examples() { file_away(mut shelf, read(raw)?, "") }
-    assert shelf.len() == 8
+    assert shelf.len() == 10
     assert shelf[0].app == "Snapheap"
     assert shelf[0].deaths.len() == 3
     assert shelf[0].report.when.starts_with("2026-12-30 14:12")

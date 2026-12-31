@@ -1,4 +1,4 @@
-/// The window toolkit's own shaders, from Blood 0.0.27 (MIT, Copyright (c) 2026 Anomaly).
+/// The window toolkit's own shaders, from Blood 0.0.27 and unchanged in 0.0.28 (MIT, Copyright (c) 2026 Anomaly).
 ///
 /// Blood ships these prebuilt, and on Intel Macs the prebuilt copy draws no text and reports no
 /// error. Compiled on the Mac itself, the same shaders work, so the app hands them over at the

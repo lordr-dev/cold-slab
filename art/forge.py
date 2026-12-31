@@ -312,6 +312,39 @@ def leak(n, count, edge, seam):
     c = np.array([26, 0, 3.]) + k * np.array([134, 6, 12.]) + (sp * t)[..., None] * np.array([255, 170, 160.]) * .7
     save(f'leak{n}', shadow(np.dstack([np.clip(c, 0, 255), np.clip((f - .4) / .2, 0, 1) * 255]), 2, 2, .6))
 
+def frost():
+    """Rime over a drawer: thick at the edges, thinning to feathers, clear where the words go."""
+    w, h = DW + 12, DH + 14; g = Work(w, h); d = box(g, 6, 4, 6 + DW, 4 + DH, 9); H, W = h * S, w * S
+    c = Work(w, h)
+    for _ in range(150):                                     # feathers growing in from the edge
+        side = rng.integers(4); u = rng.uniform(0, 1); L = rng.uniform(8, 30) * (1.25 if side == 2 else .8)
+        x, y, a = [(8 + u * (DW - 4), 6, np.pi / 2), (8, 6 + u * (DH - 4), 0), (8 + u * (DW - 4), 2 + DH, -np.pi / 2), (4 + DW, 6 + u * (DH - 4), np.pi)][side]
+        a += rng.normal(0, .5); ex, ey = x + np.cos(a) * L, y + np.sin(a) * L
+        c.path([(x, y), (ex, ey)], .8, .15, 1, n=40)
+        for k in np.arange(.15, .95, .13):
+            for s in (-1, 1):
+                l = L * .34 * (1 - k); px, py = x + (ex - x) * k, y + (ey - y) * k
+                c.path([(px, py), (px + np.cos(a + s * .95) * l, py + np.sin(a + s * .95) * l)], .5, .1, .6, n=14)
+    feather = ni.gaussian_filter((c.z >= 0).astype(float), .55)
+    rime = np.clip(np.exp(-np.clip(d, 0, None) / 6.5) * (1.05 + noise(H, W, 5) * .3 + noise(H, W, 1.3) * .2), 0, 1)
+    a = np.clip(np.maximum(rime * .8, feather * .75) + np.exp(-np.clip(d, 0, None) / 26) * .03, 0, .92) * np.clip(d * S, 0, 1)
+    words = np.clip((g.x - 14) / 9, 0, 1) * np.clip((g.y - 9) / 8, 0, 1) * np.clip((92 - g.y) / 14, 0, 1) * np.clip((w - 24 - g.x) / 14, 0, 1)
+    a *= 1 - .9 * words
+    v = np.clip(.72 + noise(H, W, 1.2) * .1 + noise(H, W, 7) * .06, 0, 1)
+    save('frost', np.dstack([150 + 95 * v, 168 + 80 * v, 178 + 76 * v, a * 255]))
+
+def ice(n, count, longest):
+    """Blood that froze on its way down."""
+    w, h = 236, 150; g = Work(w, h)
+    for i in range(count):
+        x = 14 + (i + rng.uniform(.2, .8)) * (w - 28) / count; L = longest * rng.uniform(.35, 1); r = rng.uniform(2.6, 5.2) * (.7 + .3 * L / longest)
+        lean = rng.normal(0, .8)
+        g.path([(x, 0), (x + lean, L)], r, .2, 1, .75); g.path([(x, 0), (x + lean * .3, L * .3)], r * 1.9, r * .7, 1, .6)
+    g.path([(9, 0), (w - 9, 0)], 2.6, 2.6, 1)               # where it ran along the edge
+    ramp = [(24, 0, 4), (92, 4, 12), (168, 16, 26), (232, 92, 92), (255, 240, 240)]
+    img = g.lit(ramp, .12, shine=1.7); img[..., 3] *= .95
+    save(f'ice{n}', shadow(img, 2, 2, .6))
+
 def pool():
     """The floor: blood with light under it. Its two ends meet, so it can repeat."""
     w, h = 1000, 84; H, W = h * S, w * S; y = np.arange(H)[:, None] / S
@@ -345,4 +378,5 @@ if __name__ == '__main__':
     for n, s in (('drawer', 'full'), ('drawer_on', 'on'), ('drawer_empty', 'empty')): drawer(n, s)
     button('button_red', 176, .85); button('button_red_on', 176, 1.25); button('button', 150, 0)
     for n, a in enumerate([(6, 0, 1.8), (9, 1, 3), (12, 2, 4.4), (15, 3, 6)]): leak(n + 1, *a)
+    frost(); ice(1, 7, 34); ice(2, 12, 62)
     print({k: v[1::-1] for k, v in OUT.items()})

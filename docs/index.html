@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cold Slab: find out why your Mac app died</title>
-<meta name="description" content="Cold Slab reads the crash reports on your Mac and tells you why each app died, with the evidence. Free and open source.">
+<title>Cold Slab: find out why your Mac app died or froze</title>
+<meta name="description" content="Cold Slab reads the crash and freeze reports on your Mac and tells you why each app died, with the evidence. Free and open source.">
 <meta property="og:title" content="Cold Slab, the morgue for crashed Mac apps">
 <meta property="og:description" content="Find out why your Mac app died, with the evidence. Free, open source, written in Blood.">
 <meta property="og:image" content="https://lordr-dev.github.io/cold-slab/og.jpg">
@@ -44,6 +44,8 @@ h2{font-size:clamp(2rem,4vw,3rem);margin-bottom:.75rem}
 .wall [aria-pressed=true]{background-image:url(art/drawer_on.webp);color:#f3d3c5}
 .wall [aria-pressed=true]:hover b{color:var(--bone)}
 .wall button::after{content:"";position:absolute;left:0;top:130px;width:236px;height:150px;background:url(art/leak1.webp) 0 0/236px 150px;pointer-events:none;z-index:1}
+.wall .iced::before{content:"";position:absolute;inset:0;background:url(art/frost.webp) -6px -4px/248px 146px;pointer-events:none}
+.wall .iced::after{background-image:url(art/ice1.webp)}
 .wall .two::after{background-image:url(art/leak2.webp)}.wall .three::after{background-image:url(art/leak3.webp)}
 .drop{border:1px solid #6b4a3a;background:#0b0708d9;padding:1.25rem 1.5rem}
 .drop.over{border-color:var(--fresh);background:#2a0608}
@@ -74,7 +76,7 @@ footer p{max-width:none}
 <header class="top wrap">
 <img class="crest" src="art/crest.webp" width="1040" height="320" alt="Cold Slab">
 <h1>Find out why your Mac app died</h1>
-<p>Your Mac writes a report every time an app crashes. Cold Slab reads them all and tells you what happened, in words you can use.</p>
+<p>Your Mac writes a report when an app crashes or freezes. Cold Slab reads them all and tells you what happened, in words you can use.</p>
 <div class="go"><a class="btn" href="https://github.com/lordr-dev/cold-slab/releases">Download for Mac</a><a href="https://github.com/lordr-dev/cold-slab">See the code on GitHub</a></div>
 </header>
 <main>
@@ -82,14 +84,14 @@ footer p{max-width:none}
 
 <section class="wrap" id="try">
 <h2>Do an autopsy right here</h2>
-<p>Open one of these invented crashes, or bring your own report. It is read inside this page and is not uploaded.</p>
+<p>Open one of these invented cases, or bring your own report. It is read inside this page and is not uploaded.</p>
 <div class="morgue">
 <div>
 <div class="drop" id="drop">
-<label for="file">Drop a crash report here, or choose one. They end in <b>.ips</b> and live in <b>Library/Logs/DiagnosticReports</b> in your home folder.</label>
-<input type="file" id="file" accept=".ips">
+<label for="file">Drop a report here, or choose one. Crashes end in <b>.ips</b> and freezes in <b>.hang</b>.</label>
+<input type="file" id="file" accept=".ips,.hang">
 </div>
-<p class="small" id="where" style="margin-top:.75rem">To get there in Finder, press Shift, Command and G, then paste ~/Library/Logs/DiagnosticReports</p>
+<p class="small" id="where" style="margin-top:.75rem">To find them in Finder, press Shift, Command and G, then paste ~/Library/Logs/DiagnosticReports for crashes or /Library/Logs/DiagnosticReports for freezes.</p>
 <ul class="wall" id="wall"></ul>
 </div>
 <div class="sheet" id="sheet" aria-live="polite"><p>Opening the morgue…</p></div>
@@ -101,7 +103,7 @@ footer p{max-width:none}
 <h2>It shows its evidence</h2>
 <p>Every cause of death comes with the line of the report behind it. You can see whether the report says so outright or whether it is the most likely reading.</p>
 <p>When a report does not say why an app died, Cold Slab writes “Undetermined”. A guess would only send you the wrong way.</p>
-<p>An app that keeps dying the same way shares one drawer, and that drawer bleeds more each time.</p>
+<p>An app that keeps dying the same way shares one drawer, and that drawer bleeds more each time. If the app froze instead of crashing, the drawer frosts over.</p>
 </div>
 <img src="art/app.webp" width="2440" height="1600" loading="lazy" alt="The Cold Slab window: a wall of iron drawers, one for each way an app died, beside the autopsy of the open one">
 </section>
@@ -114,7 +116,7 @@ footer p{max-width:none}
 <li>Go to System Settings, then Privacy &amp; Security, scroll down and press Open Anyway. You only do this once.</li>
 </ol>
 <p style="margin-top:1rem">This is an early version. It opens on both Intel and Apple silicon Macs. If it goes wrong on yours, <a href="https://github.com/lordr-dev/cold-slab/issues">please say so</a>.</p>
-<p style="margin-top:1rem">Cold Slab has no account, no tracking and no network code. It reads your crash reports and never changes them.</p>
+<p style="margin-top:1rem">Cold Slab has no account, no tracking and no network code. It reads your reports and never changes them.</p>
 </section>
 </main>
 <footer><div class="wrap"><p>Made by <a href="https://github.com/lordr-dev">Raj Prasad</a> with Claude, in the <a href="https://github.com/anomalyco/blood">Blood</a> language. The look owes a lot to <a href="https://github.com/yappologistic/bloodshed">Bloodshed</a> and <a href="https://github.com/yappologistic/BloodLust">BloodLust</a>.</p></div></footer>
@@ -141,7 +143,7 @@ function show(a) {
 const press = (on) => document.querySelectorAll("#wall button").forEach((b) => b.setAttribute("aria-pressed", b === on));
 async function own(file) {
   if (!file || !w) return; press(null);
-  if (file.size > 20e6) return show({ trouble: "That file is too big to be a crash report." });
+  if (file.size > 20e6) return show({ trouble: "That file is too big to be a crash or freeze report." });
   try { show(examine(await file.text())); } catch { show({ trouble: "Something went wrong while reading this file." }); await wake(); }
   if (innerWidth < 860) $("sheet").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
@@ -152,8 +154,8 @@ try {
   await wake();
   const seen = new Map();
   for (let i = 0; ; i++) { const raw = read((o, c) => w.cs_example(i, o, c)); if (!raw) break; const a = examine(raw), k = a.app + a.cause; seen.has(k) ? seen.get(k).n++ : seen.set(k, { a, n: 1 }); }
-  for (const { a, n } of [...seen.values()].filter((x, i) => [0, 1, 2, 7].includes(i))) {
-    const li = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = n > 2 ? "three" : n > 1 ? "two" : "";
+  for (const { a, n } of [...seen.values()].filter((x, i) => [0, 1, 2, 5].includes(i))) {
+    const li = document.createElement("li"), b = document.createElement("button"); b.type = "button"; b.className = a.froze ? "iced" : n > 2 ? "three" : n > 1 ? "two" : "";
     b.append(make("b", a.app.replace(/ [\d.]+$/, "") + (n > 1 ? ` ×${n}` : "")), a.when); b.onclick = () => { press(b); show(a); }; li.append(b); $("wall").append(li);
   }
   $("wall").querySelector("button").click();

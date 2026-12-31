@@ -1,4 +1,4 @@
-/// Invented crashes, for trying the app and for pictures of it. None of these apps are real.
+/// Invented crashes and freezes, for trying the app and for pictures of it. None of these apps are real.
 namespace cold_slab
 
 priv const HEAD: str = "{\"app_name\":\"@app\",\"timestamp\":\"@when\",\"app_version\":\"@version\",\"bug_type\":\"309\",\"os_version\":\"macOS 15.8.3 (24H1)\"}\n"
@@ -7,6 +7,10 @@ priv fn one(app: str, version: str, when: str, rest: str) -> str {
     let head = HEAD.replace("@app", app).replace("@when", when).replace("@version", version)
     let body = "{\"procName\":\"$app\",\"procPath\":\"/Applications/$app.app/Contents/MacOS/$app\",\"modelCode\":\"MacBookPro15,1\",\"osVersion\":{\"train\":\"macOS 15.8.3\"},\"faultingThread\":0,\"usedImages\":[{\"name\":\"$app\",\"path\":\"/Applications/$app.app/Contents/MacOS/$app\"},{\"name\":\"libsystem_kernel.dylib\",\"path\":\"/usr/lib/system/libsystem_kernel.dylib\"},{\"name\":\"GrainPlus\",\"path\":\"/Library/Audio/Plug-Ins/GrainPlus.component/Contents/MacOS/GrainPlus\"}],$rest}"
     "$head$body"
+}
+
+priv fn frozen(app: str, version: str, when: str, seconds: u64, deadlock: str, note: str, steps: str) -> str {
+    "Date/Time:        $when\nOS Version:       macOS 15.8.3 (Build 24H1)\n${deadlock}Command:          $app\nPath:             /Applications/$app.app/Contents/MacOS/$app\nVersion:          $version (1)\n\nEvent:            hang\nDuration Sampled: 1.10s (process was unresponsive for $seconds seconds before sampling)\n\nHardware model:   MacBookPro15,1\n\nHeaviest stack for the main thread of the target process:\n$steps\nProcess:          $app [612]\n\n  Thread 0x1a2    DispatchQueue \"com.apple.main-thread\"(1)    11 samples (1-11)\n $note\n"
 }
 
 /// Newest first.
@@ -19,14 +23,18 @@ pub fn examples() -> Vec<str> {
     let abort = "\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGABRT\"},\"threads\":[{\"frames\":[{\"imageIndex\":1,\"symbol\":\"__pthread_kill\"},{\"imageIndex\":0,\"symbol\":\"sync_failed\"}]}]"
     let loops = "\"exception\":{\"type\":\"EXC_BAD_ACCESS\",\"signal\":\"SIGSEGV\",\"subtype\":\"KERN_PROTECTION_FAILURE at 0x000000016f0b3ff8\"},\"vmRegionInfo\":\"0x16f0b3ff8 is in 0x16b8b0000-0x16f0b4000; STACK GUARD\",\"threads\":[{\"frames\":[{\"imageIndex\":0,\"symbol\":\"Folder.size()\"},{\"imageIndex\":0,\"symbol\":\"Folder.size()\"}]}]"
     let odd = "\"exception\":{\"type\":\"EXC_SOFTWARE\",\"signal\":\"SIGSYS\"},\"threads\":[{\"frames\":[]}]"
+    let knot = "  11  start + 2224 (dyld + 24664) [0x1]\n  11  ShelfWindow.close() + 88 (Mossgather + 5120) [0x1]\n  11  Library.save() + 140 (Mossgather + 9020) [0x1]\n  11  _pthread_mutex_firstfit_lock_slow + 220 (libsystem_pthread.dylib + 8044) [0x1]\n  11  __psynch_mutexwait + 8 (libsystem_kernel.dylib + 14792) [0x1]\n"
+    let disk = "  11  start + 2224 (dyld + 24664) [0x1]\n  11  Chapter.open(at:) + 96 (Tidewriter + 7168) [0x1]\n  11  -[NSData initWithContentsOfFile:] + 64 (Foundation + 870232) [0x1]\n  11  __open + 8 (libsystem_kernel.dylib + 5692) [0x1]\n"
     [
         one("Snapheap", "4.2.0", "2026-12-30 14:12:09.00 -0800", nil)
         one("Mixwright", "11.1", "2026-12-30 11:48:51.00 -0800", plug)
+        frozen("Mossgather", "6.1", "2026-12-30 10:21:44.310 -0800", 229, "Blocked by Deadlock: 1 task - Mossgather [612]\n", "*11  psynch_mtxcontinue + 0 (pthread + 1) [0x1] (blocked by turnstile waiting for this thread - part of a deadlock) 1-11", knot)
         one("Snapheap", "4.2.0", "2026-12-30 09:03:27.00 -0800", nil)
         one("Paperlark", "2.0.1", "2026-12-29 18:30:02.00 -0800", missing)
         one("Snapheap", "4.2.0", "2026-12-29 16:55:40.00 -0800", nil)
         one("Quirebook", "7.3", "2026-12-28 21:17:33.00 -0800", null)
         one("Pondglass", "1.8.4", "2026-12-28 10:06:18.00 -0800", sign)
+        frozen("Tidewriter", "3.0.2", "2026-12-28 08:47:02.115 -0800", 31, "", "", disk)
         one("Mixwright", "11.1", "2026-12-27 23:41:00.00 -0800", plug)
         one("Inkwhistle", "3.5", "2026-12-26 08:22:47.00 -0800", abort)
         one("Drawerful", "0.9", "2026-12-24 19:09:12.00 -0800", loops)

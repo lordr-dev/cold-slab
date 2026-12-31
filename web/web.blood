@@ -4,6 +4,7 @@ namespace cold_slab.web
 @derive(std.Json)
 pub struct Autopsy {
     pub trouble: str = ""
+    pub froze: bool = false
     pub app: str = ""
     pub when: str = ""
     pub cause: str = ""
@@ -22,6 +23,7 @@ pub fn autopsy(raw: str) -> Autopsy {
     let d = shelf[0]
     let f = d.finding
     Autopsy {
+        froze: d.report.froze
         app: if d.report.version.is_empty() { d.app.clone() } else { "${d.app} ${d.report.version}" }
         when: cold_slab.plain_time(d.report.when)
         cause: f.cause.clone()

@@ -288,6 +288,7 @@ priv fn last_step(r: Report) -> Option<Place> {
 }
 
 pub fn examine(r: Report) -> Finding {
+    if r.froze { return thaw(r) }
     let f = by_ending(r) ?? by_last_words(r) ?? by_trail(r) ?? by_exception(r) ?? Finding {
         id: "unknown"
         cause: "Undetermined"

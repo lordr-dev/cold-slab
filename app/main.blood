@@ -1,7 +1,8 @@
-/// The program: finds the crash reports, opens the window and runs it.
+/// The program: finds the crash and freeze reports, opens the window and runs it.
 ///
-/// `cold-slab --examples` starts with invented crashes. `--picture out.png [drawer] [drawers]`
+/// `cold-slab --examples` starts with invented ones. `--picture out.png [drawer] [drawers]`
 /// draws them to a file without opening a window, with only the first few drawers if asked.
+/// `--list` prints what is in this Mac's reports, one drawer to a line.
 namespace cold_slab.app
 
 const WIDTH: f32 = 1220.0
@@ -9,7 +10,8 @@ const HEIGHT: f32 = 800.0
 
 struct Found { raw: str, file: str, when: str }
 
-/// Reads this person's crash reports, newest first. Nothing is changed or sent anywhere.
+/// Reads this Mac's reports, newest first: crashes from the person's own folder, and freezes from
+/// the folder for the whole Mac, where macOS puts them. Nothing is changed or sent anywhere.
 priv fn collect(mut a: App) needs { std.sys.Env, std.sys.Fs } {
     a.shelf = []
     a.bodies = 0
@@ -20,13 +22,15 @@ priv fn collect(mut a: App) needs { std.sys.Env, std.sys.Fs } {
     let home = std.sys.Env.var("HOME") ?? ""
     let folder = std.path.join(home, "Library/Logs/DiagnosticReports")
     let found: Vec<Found> = []
-    for dir in [folder.clone(), std.path.join(folder, "Retired")] {
+    let shared = "/Library/Logs/DiagnosticReports"
+    for dir in [folder.clone(), std.path.join(folder, "Retired"), shared.clone(), std.path.join(shared, "Retired")] {
         let names = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => {
             if dir == folder { a.trouble = "Cold Slab could not open your crash reports. Check that ~/Library/Logs/DiagnosticReports exists." }
             continue
         } }
         for e in names {
-            if !e.name.ends_with(".ips") { continue }
+            // Crashes in the shared folder belong to macOS itself, not to this person's apps.
+            if !e.name.ends_with(".hang") && (!e.name.ends_with(".ips") || dir.starts_with(shared)) { continue }
             let path = std.path.join(dir, e.name)
             let raw = std.sys.Fs.read_text(path) catch { _ => { a.spoiled += 1; continue } }
             let r = cold_slab.read(raw) catch { cold_slab.Unreadable { why } => {
@@ -104,6 +108,12 @@ pub fn main() -> u8 {
         let a = App {}
         let first = std.sys.Env.arg(0) ?? ""
         if first == "--examples" || first == "--picture" { stage(mut a) } else { collect(mut a) }
+        if first == "--list" {
+            for d in a.shelf { std.sys.Stdio.write_out("${d.deaths.len()}\t${d.app}\t${if d.report.froze { "froze" } else { "crashed" }}\t${d.finding.cause}\n") catch { _ => return 1 } }
+            if !a.trouble.is_empty() { std.sys.Stdio.eprintln(a.trouble) }
+            if a.spoiled > 0 { std.sys.Stdio.eprintln("${a.spoiled} unreadable") }
+            return 0
+        }
         if first == "--picture" {
             a.open = std.num.parse_u64(std.sys.Env.arg(2) ?? "0") catch { _ => 0 }
             let keep = std.num.parse_u64(std.sys.Env.arg(3) ?? "99") catch { _ => 99 }

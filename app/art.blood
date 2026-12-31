@@ -13,19 +13,20 @@ pub const SANS_MEDIUM: u8 = 18
 @derive(Copy, Eq)
 pub enum Piece {
     Ground, Spine, Rail, Corner, CornerR, CornerB, CornerBR, Crest, PanelTop, PanelMid, PanelFoot, Rule,
-    Drawer, DrawerOn, DrawerEmpty, ButtonRed, ButtonRedOn, Button, Leak1, Leak2, Leak3, Leak4, Pool,
+    Drawer, DrawerOn, DrawerEmpty, ButtonRed, ButtonRedOn, Button, Leak1, Leak2, Leak3, Leak4, Pool, Frost, Ice1, Ice2,
 }
 
-const FILES: [str; 23] = [
+const FILES: [str; 26] = [
     "ground", "spine", "rail", "corner", "corner_r", "corner_b", "corner_br", "crest", "panel_top", "panel_mid", "panel_foot", "rule",
-    "drawer", "drawer_on", "drawer_empty", "button_red", "button_red_on", "button", "leak1", "leak2", "leak3", "leak4", "pool",
+    "drawer", "drawer_on", "drawer_empty", "button_red", "button_red_on", "button", "leak1", "leak2", "leak3", "leak4", "pool", "frost", "ice1", "ice2",
 ]
 
 fn slot(p: Piece) -> u64 {
     match p {
         .Ground => 0, .Spine => 1, .Rail => 2, .Corner => 3, .CornerR => 4, .CornerB => 5, .CornerBR => 6, .Crest => 7
         .PanelTop => 8, .PanelMid => 9, .PanelFoot => 10, .Rule => 11, .Drawer => 12, .DrawerOn => 13, .DrawerEmpty => 14
-        .ButtonRed => 15, .ButtonRedOn => 16, .Button => 17, .Leak1 => 18, .Leak2 => 19, .Leak3 => 20, .Leak4 => 21, .Pool => 22
+        .ButtonRed => 15, .ButtonRedOn => 16, .Button => 17, .Leak1 => 18, .Leak2 => 19, .Leak3 => 20, .Leak4 => 21, .Pool => 22, .Frost => 23
+        .Ice1 => 24, .Ice2 => 25
     }
 }
 

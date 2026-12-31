@@ -94,6 +94,7 @@ priv fn drawer(mut v: ui.View<Msg>, a: App, i: u64) {
         v.on_click(.Open(i))
         v.describe_label("${d.app}, ${d.finding.cause}")
         v.image("face", ui.Size { w: 248.0, h: CELL_H }, a.art.of(if on { Piece.DrawerOn } else { .Drawer }))
+        if d.report.froze { v.image("rime", ui.Size { w: 248.0, h: CELL_H }, a.art.of(.Frost)) }
         at(mut v, "tag", 24.0, 16.0) { mut v =>
             v.col("in", ui.Box { w: px(204.0), gap: 2.0 }) { mut v =>
                 v.row("top", ui.Box { w: px(204.0) }) { mut v =>
@@ -115,8 +116,8 @@ priv fn drawer(mut v: ui.View<Msg>, a: App, i: u64) {
     }
 }
 
-/// How much a drawer bleeds: the more deaths, the more blood.
-fn gush(deaths: u64) -> Piece { if deaths < 2 { .Leak1 } else if deaths < 3 { .Leak2 } else if deaths < 5 { .Leak3 } else { .Leak4 } }
+/// How much a drawer bleeds: the more deaths, the more blood. It freezes on a frozen one.
+fn gush(deaths: u64, froze: bool) -> Piece { if froze { if deaths < 2 { .Ice1 } else { .Ice2 } } else if deaths < 2 { .Leak1 } else if deaths < 3 { .Leak2 } else if deaths < 5 { .Leak3 } else { .Leak4 } }
 
 priv fn wall(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
     let across = std.num.max((w / CELL_W).to_u64(), 1)
@@ -141,7 +142,7 @@ priv fn wall(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
             for i in 0..a.shelf.len() {
                 let x = (i % across).to_f32() * CELL_W + 6.0
                 let y = (i / across).to_f32() * CELL_H + 134.0
-                piece(mut v, a, "b$i", gush(a.shelf[i].deaths.len()), x, y, 236.0, 150.0)
+                piece(mut v, a, "b$i", gush(a.shelf[i].deaths.len(), a.shelf[i].report.froze), x, y, 236.0, 150.0)
             }
         }
     }
@@ -183,7 +184,7 @@ priv fn autopsy(mut v: ui.View<Msg>, a: App, h: f32) {
         heading(mut v, a, "h2", "What to try")
         for i in 0..d.finding.advice.len() { v.text_box("s$i", d.finding.advice[i], w, .Hug, body) }
         if d.deaths.len() > 1 {
-            heading(mut v, a, "h3", "${d.deaths.len()} deaths")
+            heading(mut v, a, "h3", "${d.deaths.len()} ${if d.report.froze { "freezes" } else { "deaths" }}")
             v.col("times", ui.Box { w, gap: 2.0 }) { mut v =>
                 for i in 0..std.num.min(d.deaths.len(), 12) { v.text("t$i", cold_slab.plain_time(d.deaths[i]), small) }
             }
@@ -201,7 +202,9 @@ priv fn count_deaths(a: App) -> u64 {
 
 priv fn tally(a: App) -> str {
     let ways = a.shelf.len()
-    let out = if a.shown is .Examples { "Invented, to show you around" } else if ways == 1 { "All died the same way" } else { "$ways ways to die" }
+    let frozen: u64 = 0
+    for d in a.shelf { if d.report.froze { frozen += d.deaths.len() } }
+    let out = if a.shown is .Examples { "Invented, to show you around" } else if frozen > 0 { "${count_deaths(a) - frozen} crashed, $frozen froze" } else if ways == 1 { "All died the same way" } else { "$ways ways to die" }
     if a.spoiled > 0 { out.push(", ${a.spoiled} unreadable") }
     out
 }
@@ -244,7 +247,7 @@ priv fn nobody(mut v: ui.View<Msg>, a: App, w: f32, h: f32) {
     let small = ink(mut v, DUST, 16.0, SANS, .Center)
     v.col("empty", ui.Box { w: px(w), h: px(h), align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
         v.text("t", if a.trouble.is_empty() { "Nobody has died" } else { "The morgue is locked" }, big)
-        v.text_box("s", if a.trouble.is_empty() { "No app has crashed on this Mac lately. macOS clears old reports by itself." } else { a.trouble }, px(460.0), .Hug, small)
+        v.text_box("s", if a.trouble.is_empty() { "No app has crashed or frozen on this Mac lately. macOS clears old reports by itself." } else { a.trouble }, px(460.0), .Hug, small)
         button(mut v, a, "empty", "ex", "See examples", true, .Examples)
     }
 }
@@ -274,7 +277,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         let small = ink(mut v, DUST, 15.0, SANS, .Left)
         let wide = v.measure_text(total, ui.Font.sized(58.0, SERIF))
         at(mut v, "n", 56.0, 122.0) { mut v => v.text("t", total, huge) }
-        at(mut v, "n1", 70.0 + wide, 132.0) { mut v => v.text("t", if total == "1" { "crash" } else { "crashes" }, mid) }
+        at(mut v, "n1", 70.0 + wide, 132.0) { mut v => v.text("t", if total == "1" { "victim" } else { "victims" }, mid) }
         at(mut v, "n2", 70.0 + wide, 162.0) { mut v => v.text("t", tally(a), small) }
         if a.shown is .Examples {
             at(mut v, "b1", px0 - 196.0, 134.0) { mut v => button(mut v, a, "b1", "mine", "Back to this Mac", true, .Mine) }

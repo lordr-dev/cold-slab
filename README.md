@@ -24,7 +24,9 @@ It has been run on one Intel Mac, and an [automatic check](https://github.com/lo
 
 ## What it recognises
 
-Missing libraries, broken signatures, missing permissions, running out of memory, freezing too long, uncaught errors, failed checks, empty values, reaching past the end of a list, damaged memory, endless recursion, division by zero, crashes while starting another program, and plug-ins that take an app down with them.
+Missing libraries, apps made for another version of macOS, broken signatures, missing permissions, running out of memory, taking too long, uncaught errors, failed checks, empty values, reaching past the end of a list, damaged memory, endless recursion, division by zero, trouble with Rosetta, crashes while starting another program, and plug-ins that take an app down with them.
+
+The rules were checked against 801 real crash reports that people posted publicly on GitHub. None of those reports are in this repository.
 
 The rules are in [`core/cause.blood`](core/cause.blood). It reads app crashes (`.ips` files with bug type 309), not freezes, kernel panics or iPhone reports.
 

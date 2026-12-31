@@ -57,12 +57,43 @@ priv fn how(r: Report) -> str {
 
 /// Part of the Mac itself, as opposed to the app or something added to it.
 pub fn is_system(path: str) -> bool {
-    path.starts_with("/System/") || path.starts_with("/usr/lib/") || path.starts_with("/Library/Apple/")
+    for top in ["/System/", "/Library/Apple/", "/bin/", "/sbin/"] { if path.starts_with(top) { return true } }
+    // The iPhone simulator and system updates keep whole copies of the system in these.
+    path.starts_with("/usr/") && !path.starts_with("/usr/local/") || path.contains("/RuntimeRoot/") || path.contains("/Cryptexes/OS/")
+}
+
+/// Stands in for a file the report could not name, or is the loader itself. Neither is an add-on.
+priv fn is_gap(p: Place) -> bool {
+    p.path.is_empty() || p.image.ends_with("_path_missing") || p.image == "dyld" || p.image == "dyld_sim" || p.image.starts_with("libsystem_") || p.path.contains("/rosetta/")
+}
+
+/// The first part of why the app was ended that contains any of `needles`.
+priv fn reason(r: Report, needles: [str]) -> Option<str> {
+    for part in r.ended_why.split("; ") {
+        for n in needles { if part.contains(n) { return .Some(part.clone()) } }
+    }
+    .None
+}
+
+/// Whether any of the last dozen steps before the end has one of `needles` in its name.
+priv fn passed(r: Report, needles: [str]) -> bool {
+    for i in 0..std.num.min(r.places.len(), 12) {
+        for n in needles { if r.places[i].symbol.contains(n) { return true } }
+    }
+    false
+}
+
+/// Something the app said that explains the crash, leaving out what every crash says.
+priv fn telling(r: Report) -> Option<str> {
+    for w in r.last_words {
+        if w.contains("BUG IN CLIENT OF") || w.contains("ABORT ->") || w.contains("***") { return .Some(w.clone()) }
+    }
+    .None
 }
 
 /// `/Applications/Notes.app` out of `/Applications/Notes.app/Contents/MacOS/Notes`.
 priv fn bundle_of(path: str) -> str {
-    let at = path.find(".app/") catch { NotFound { .. } => return std.path.parent(path) catch { NotFound { .. } => "" } }
+    let at = std.text.ascii_lower_str(path).find(".app/") catch { NotFound { .. } => return std.path.parent(path) catch { NotFound { .. } => "" } }
     path[0..at + 4]
 }
 
@@ -74,9 +105,10 @@ priv fn last_part(path: str) -> str {
 /// The first code in the crashed thread that belongs to neither the Mac nor the app: a plug-in.
 pub fn stranger(r: Report) -> Option<Place> {
     let home = bundle_of(r.path)
-    if home.is_empty() { return .None }
+    // The iPhone simulator brings its own copy of the system, under paths that say nothing.
+    if home.is_empty() || r.path.contains("/CoreSimulator/") || r.path.contains("/Simulator Devices/") { return .None }
     for p in r.places {
-        if p.path.is_empty() || is_system(p.path) { continue }
+        if is_gap(p) || is_system(p.path) { continue }
         // Reports shorten some paths (`/Users/USER/*/tool`), so the name counts too.
         if p.path.starts_with(home) || p.image == r.app || p.image == last_part(r.path) { return .None }
         return .Some(p.clone())
@@ -84,17 +116,69 @@ pub fn stranger(r: Report) -> Option<Place> {
     .None
 }
 
+priv const FRESH: str = "Delete the app and download it again from its maker."
+
+/// Whether the path named in `line` starts with `top`.
+priv fn is_in(line: str, top: str) -> bool { line.contains(": $top") || line.contains("> $top") }
+
+/// The app needs a file or a function that macOS could not give it.
+priv fn by_loader(r: Report) -> Finding {
+    let missing = reason(r, ["Library not loaded", "Symbol not found"])
+    let named = missing.is_some()
+    let line = missing ?? "DYLD: ${r.ended_why}"
+    let wanted = (reason(r, ["Expected in"]) ?? line).replace("'", "").replace("(", "")
+    if named && (is_in(wanted, "/System/") || is_in(wanted, "/usr/lib/")) {
+        let newer = r.ended_why.contains("newer than running OS")
+        return made("wrong-macos", .Stated, "It does not match this version of macOS", if newer { "The app was made for a newer macOS than the one on this Mac." } else { "The app needs a part of macOS that this version does not have." }, line, "This part belongs to macOS, not to the app.", ["Check which versions of macOS the app supports.", "Update macOS, or get a version of the app made for yours."])
+    }
+    if r.ended_why.contains("different Team IDs") {
+        return made("mixed-parts", .Stated, "Its parts were signed by different makers", "The app has the part it needs, but macOS would not load it, because it is not signed by the same maker as the app.", line, "macOS found this part and refused it.", [FRESH, "If a fresh copy does the same, it was packed wrongly. Send its makers the death certificate."])
+    }
+    if is_in(wanted, "/opt/homebrew/") || is_in(wanted, "/opt/local/") || is_in(wanted, "/usr/local/") || is_in(wanted, "/Library/Frameworks/") {
+        let f = made("not-here", .Stated, "It needs something this Mac does not have", "The app expects other software to be installed already, and could not find it.", line, "The app looked here for something it did not bring with it.", ["Look in the app's install steps for other software it needs."])
+        if is_in(wanted, "/opt/homebrew/") || is_in(wanted, "/usr/local/opt/") { f.advice.push("The place it looked belongs to Homebrew. If you use that, install or reinstall the missing part.") }
+        f.advice.push("Most apps should bring what they need. Tell its makers.")
+        return f
+    }
+    made("missing-part", .Stated, "A part it needs is missing", if r.ended_code == 4 { "It started, looked for a function it needs, and could not find it." } else { "It could not start because a file it needs is missing or will not load." }, line, "macOS could not load everything the app depends on.", [UPDATE, "If a fresh copy does the same, it was packed wrongly. Send its makers the death certificate."])
+}
+
+/// Kept where the Mac or an app looks for add-ons, so its owner can take it out again.
+priv fn is_plug_in(path: str) -> bool {
+    let low = std.text.ascii_lower_str(path)
+    for n in ["plug-in", "plugin", "add-on", "addon", "extension", ".component/", ".vst", ".bundle/", ".prefpane/", "/input methods/", "/tweak"] { if low.contains(n) { return true } }
+    false
+}
+
+/// Who ended the app and why. Some reasons run to pages, so a long one is cut to its first part.
+priv fn ending(r: Report) -> str {
+    if r.ended_why.is_empty() { return "${r.ended_by}, code ${r.ended_code}" }
+    let why = if r.ended_why.len() > 200 { r.ended_why.split("; ")[0].clone() } else { r.ended_why.clone() }
+    "${r.ended_by}: $why"
+}
+
+priv fn untrusted(line: str) -> Finding {
+    made("signature", .Stated, "macOS did not trust its signature", "Every app is signed by its maker, and macOS would not accept this signature. The download may be damaged, or the app may have been signed wrongly.", line, "macOS ended the app over its signature.", [FRESH, "If a fresh copy does the same, send its makers the death certificate.", "Do not try to get around this if you are unsure where the app came from."])
+}
+
 priv fn by_ending(r: Report) -> Option<Finding> {
-    let line = "${r.ended_by}: ${r.ended_why}"
+    let line = ending(r)
+    if r.ended_by.is_empty() && r.signal.contains("Code Signature Invalid") { return .Some(untrusted(how(r))) }
+    if r.ended_why.contains("before its deadline") {
+        return .Some(made("too-slow", .Stated, "It took too long to answer", "macOS asked the app something and stopped waiting for the answer.", line, "macOS ended the app after a time limit.", ["Open it again.", UPDATE, REPORT]))
+    }
     match r.ended_by {
-        "DYLD" => {
-            let missing = if r.ended_code == 4 { "It started, looked for a function it needs, and could not find it." } else { "It could not start because a file it needs is missing or will not load." }
-            .Some(made("missing-part", .Stated, "A part it needs is missing", missing, line, "macOS could not load everything the app depends on.", [UPDATE, "If it broke after a macOS update, check that the app supports your version."]))
+        "DYLD" => .Some(by_loader(r))
+        "CODESIGNING" => match r.ended_code {
+            2 => .Some(made("code-changed", .Stated, "Its code did not match its signature", "Part of the app was not what its maker signed, so macOS stopped it. This can happen when an app is updated while it is open, when a download is damaged, or when the app was packed wrongly.", line, "macOS checks each piece of code as it is used.", ["Quit the app and open it again.", "If that does not help, delete it and download it again from its maker.", "If a fresh copy does the same, send its makers the death certificate."]))
+            4 => .Some(made("launch-rule", .Stated, "macOS would not let it start this way", "Some programs may only run from certain places, or be started by certain other programs. This start broke one of those rules.", line, "macOS ended the app over a rule about how it may start.", ["Open it yourself from the Applications folder.", UPDATE, REPORT]))
+            _ => .Some(untrusted(line))
         }
-        "CODESIGNING" => .Some(made("signature", .Stated, "macOS did not trust its code", "The app's code no longer matches its signature, so macOS stopped it. A damaged download or a changed file can do this.", line, "macOS ended the app over its signature.", ["Delete the app and download it again from its maker.", "Do not try to get around this if you are unsure where the app came from."]))
         "LIBXPC" | "SANDBOX" | "TCC" => .Some(made("permission", .Stated, "It did something it had no permission for", "The app asked for something it has not declared it needs, so macOS ended it.", line, "macOS ended the app over a permission.", [UPDATE, REPORT]))
         "JETSAM" | "MEMORYSTATUS" => .Some(made("memory", .Stated, "The Mac ran out of memory", "macOS ended the app to free up memory.", line, "macOS ended the app because of memory.", ["Close apps and browser tabs you are not using.", "Restart the app if its memory use keeps growing."]))
         "WATCHDOG" | "FRONTBOARD" | "RUNNINGBOARD" if r.ended_code == 0x8badf00d => .Some(made("too-slow", .Stated, "It took too long to answer", "The app froze, and macOS stopped waiting for it.", line, "macOS ended the app after a time limit.", ["Open it again. If it freezes at the same point, restart your Mac.", REPORT]))
+        "RUNNINGBOARD" if r.ended_code == 0xdead10cc => .Some(made("held-file", .Stated, "It kept a file locked while it was paused", "macOS was pausing the app to save power, but the app still held a file or database that others may need.", line, "Apple uses this code, 0xdead10cc, for exactly this.", ["You can usually ignore this. It happens in the background.", UPDATE, REPORT]))
+        "ROSETTA" => .Some(made("rosetta", .Stated, "Rosetta could not run it", "This is an Intel app. Rosetta, the part of macOS that runs those on Apple silicon, hit a problem it could not get past.", line, "Rosetta ended the app.", ["Look for a version of the app made for Apple silicon.", "Restart your Mac and try again.", REPORT]))
         _ => .None
     }
 }
@@ -109,14 +193,39 @@ priv fn by_last_words(r: Report) -> Option<Finding> {
     if said(r, ["found nil while"]) is .Some(w) {
         return .Some(made("nil", .Stated, "Something it counted on was empty", "The app was sure a value would be there. It was not.", w, "The app said this as it went down.", ["If one file or screen sets it off, try without it.", UPDATE, REPORT]))
     }
-    if said(r, ["pointer being freed", "double free", "heap corruption", "corrupt", "modified after free"]) is .Some(w) {
+    if said(r, ["pointer being freed", "double free", "heap corruption", "memory corruption", "been corrupted", "modified after free", "stack buffer overflow"]) is .Some(w) {
         return .Some(made("heap", .Stated, "It damaged its own memory", "The app lost track of which memory it was using. The mistake may have happened well before the crash.", w, "macOS noticed the damage and stopped the app.", [UPDATE, REPORT]))
     }
     if said(r, ["uncaught exception"]) is .Some(w) {
         return .Some(made("exception", .Stated, "It hit an error it had no plan for", "Something went wrong inside the app, and nothing in it was ready to deal with that.", w, "The app said this as it went down.", ["Try the same thing again. If it fails each time, note the steps.", REPORT]))
     }
-    if said(r, ["fatal error", "assertion failed", "precondition failed"]) is .Some(w) {
+    if said(r, ["fatal error", "assertion failed", "failed assertion", "precondition failed"]) is .Some(w) {
         return .Some(made("check", .Stated, "It failed one of its own checks", "The app noticed something that should never happen, and stopped before it could do harm.", w, "The app said this as it went down.", [UPDATE, REPORT]))
+    }
+    .None
+}
+
+/// What the app was doing at the very end, for crashes where it stopped itself.
+priv fn by_trail(r: Report) -> Option<Finding> {
+    if r.exception != "EXC_CRASH" && r.exception != "EXC_BREAKPOINT" && r.exception != "EXC_BAD_INSTRUCTION" { return .None }
+    if passed(r, ["malloc_report", "malloc_vreport", "malloc_error_break", "BUG_IN_CLIENT_OF_LIBMALLOC", "__stack_chk_fail"]) {
+        return .Some(made("heap", .Likely, "It damaged its own memory", "The app lost track of which memory it was using. The mistake may have happened well before the crash.", how(r), "It ended while macOS was reporting a memory mistake.", [UPDATE, REPORT]))
+    }
+    if passed(r, ["OOMErrorHandler", "rust_oom", "handle_alloc_error"]) {
+        return .Some(made("full", .Likely, "It ran out of memory for what it was doing", "The app asked for more memory and could not get it, so it stopped.", how(r), "It ended in the code that runs when memory runs out.", ["Try again with less open in the app, or with a smaller file.", "Close other apps you are not using.", REPORT]))
+    }
+    if r.thrown || passed(r, ["_crashOnException", "_objc_terminate", "std::__terminate", "objc_exception_throw", "panicking", "rust_panic"]) {
+        return .Some(made("exception", if r.thrown { .Stated } else { .Likely }, "It hit an error it had no plan for", "Something went wrong inside the app, and nothing in it was ready to deal with that.", if r.thrown { "Last Exception Backtrace" } else { how(r) }, if r.thrown { "The report includes the trail left by an error nobody handled." } else { "It ended in the code macOS runs for an error nobody handled." }, ["Try the same thing again. If it fails each time, note the steps.", REPORT]))
+    }
+    if telling(r) is .Some(w) {
+        let aborted = r.exception == "EXC_CRASH"
+        return .Some(made(if aborted { "gave-up" } else { "check" }, .Stated, if aborted { "It gave up on purpose" } else { "It failed one of its own checks" }, "The app, or a part of macOS it was using, noticed something that should never happen and stopped.", w, "This was said as the app went down.", [UPDATE, REPORT]))
+    }
+    if passed(r, ["_checkSubscript", "_checkIndex"]) {
+        return .Some(made("bounds", .Likely, "It looked for an item that was not there", "The app reached past the end of a list, such as asking for the tenth item of nine.", how(r), "It ended in the code that checks a place in a list.", ["If one file or screen sets it off, try without it.", UPDATE, REPORT]))
+    }
+    if passed(r, ["_assertionFailure", "_fatalErrorMessage", "swift::fatalError", "__assert_rtn", "Swift runtime failure"]) {
+        return .Some(made("check", .Likely, "It failed one of its own checks", "The app noticed something that should never happen, and stopped before it could do harm. The report does not say which check.", how(r), "It ended in the code apps run when a check fails.", [UPDATE, REPORT]))
     }
     .None
 }
@@ -139,12 +248,16 @@ priv fn by_exception(r: Report) -> Option<Finding> {
         }
         "EXC_ARITHMETIC" => .Some(made("arithmetic", .Likely, "It did impossible maths", "Usually this means it divided by zero.", line, "The processor refused the calculation.", [UPDATE, REPORT]))
         "EXC_BREAKPOINT" => .Some(made("check", .Likely, "It failed one of its own checks", "The app noticed something that should never happen, and stopped before it could do harm. The report does not say which check.", line, "Apps use this to stop themselves on purpose.", [UPDATE, REPORT]))
-        "EXC_BAD_INSTRUCTION" => .Some(made("instruction", .Likely, "It ran something the processor would not", "Either the app stopped itself on purpose, or it needs a newer processor than this one.", line, "The processor refused an instruction.", ["Check that the app supports your Mac.", UPDATE, REPORT]))
+        "EXC_BAD_INSTRUCTION" => if r.translated {
+            .Some(made("instruction", .Likely, "It ran something the processor would not", "Either the app stopped itself on purpose, or it uses a processor feature that Rosetta does not have.", line, "The processor refused an instruction.", ["Look for a version of the app made for Apple silicon.", UPDATE, REPORT]))
+        } else {
+            .Some(made("check", .Likely, "It failed one of its own checks", "This is how apps on Intel Macs stop themselves when something is wrong. Less often, it means the app needs a newer processor.", line, "The report does not say which check.", [UPDATE, REPORT]))
+        }
         "EXC_GUARD" => .Some(made("guard", .Stated, "It touched something macOS protects", "The app misused a file or connection that was marked as off limits.", line, "macOS guards certain things and ends any app that breaks the rules.", [UPDATE, REPORT]))
         "EXC_RESOURCE" => .Some(made("greed", .Stated, "It used more than its share", "The app went over a limit on memory, processor time or wake-ups.", line, "macOS sets this limit and reports apps that go past it.", ["Quit and reopen the app.", UPDATE]))
         "EXC_CRASH" => {
-            if r.thrown { return .Some(made("exception", .Stated, "It hit an error it had no plan for", "Something went wrong inside the app, and nothing in it was ready to deal with that.", "Last Exception Backtrace", "The report includes the trail left by an error nobody handled.", ["Try the same thing again. If it fails each time, note the steps.", REPORT])) }
             match r.signal {
+                "SIGABRT" if !r.ended_why.is_empty() && r.ended_by != "SIGNAL" => .Some(made("gave-up", .Stated, "It gave up on purpose", "The app, or a part of macOS it was using, could not go on and stopped.", ending(r), "This is the reason it left.", ["Open it again and note what you were doing.", UPDATE, REPORT]))
                 "SIGABRT" => .Some(made("gave-up", .Likely, "It gave up on purpose", "The app decided it could not go on and ended itself. It did not leave a reason.", line, "An app sends itself this signal to stop at once.", ["Try the same thing again and note what you were doing.", UPDATE, REPORT]))
                 "SIGKILL" => .Some(made("killed", .Likely, "Something else ended it", "The app did not crash by itself. macOS or another program stopped it.", line, "This signal comes from outside the app and cannot be refused.", ["If you force quit it, that explains this.", "Otherwise open it again."]))
                 _ => .None
@@ -154,8 +267,28 @@ priv fn by_exception(r: Report) -> Option<Finding> {
     }
 }
 
+/// Cuts a very long line, such as the name of a C++ template, without cutting a letter in half.
+priv fn brief(s: str) -> str {
+    if s.len() <= 240 { return s.clone() }
+    let end: u64 = 240
+    while end > 0 && s.byte(end) >= 0x80 && s.byte(end) < 0xC0 { end -= 1 }
+    "${s[0..end]}…"
+}
+
+/// The step to point at. Every app that stops itself ends in the same few steps, which say nothing.
+priv fn last_step(r: Report) -> Option<Place> {
+    let skip = ["pthread_kill", "abort", "raise", "_sigtramp", "terminate", "_assertionFailure", "_crashOnException", "exception_throw", "cxa_", "malloc_", "reportException", "NSDisplayCycle", "__CFRUNLOOP", "_block_invoke", "_dispatch_client_callout", "_fatalErrorMessage", "_assert_rtn", "libSystem_initializer", "panicking", "rust_panic", "__rust_", "stack_chk_fail"]
+    for p in r.places {
+        if is_gap(p) { continue }
+        let empty = false
+        for n in skip { if p.symbol.contains(n) { empty = true } }
+        if !empty { return .Some(p.clone()) }
+    }
+    .None
+}
+
 pub fn examine(r: Report) -> Finding {
-    let f = by_ending(r) ?? by_last_words(r) ?? by_exception(r) ?? Finding {
+    let f = by_ending(r) ?? by_last_words(r) ?? by_trail(r) ?? by_exception(r) ?? Finding {
         id: "unknown"
         cause: "Undetermined"
         meaning: "This report does not say why the app died, and a guess would not help you."
@@ -163,15 +296,24 @@ pub fn examine(r: Report) -> Finding {
         clues: [Clue { line: if how(r).is_empty() { "No exception recorded" } else { how(r) }, means: "Cold Slab has no reliable reading of this." }]
         advice: ["Open the app again. If it keeps dying, send its makers the death certificate."]
     }
-    if stranger(r) is .Some(p) {
-        f.clues.push(Clue { line: "Crashed in ${p.image}", means: "This is not part of the app or of macOS. It may be a plug-in or an add-on." })
+    // An app that macOS would not start never got as far as a plug-in.
+    let started = r.ended_by != "DYLD" && r.ended_by != "CODESIGNING"
+    let guest: Option<Place> = if started { stranger(r) } else { .None }
+    if guest is .Some(p) {
+        let plug = is_plug_in(p.path)
+        f.clues.push(Clue { line: "Crashed in ${p.image}", means: if plug { "This is not part of the app or of macOS. It looks like a plug-in or an add-on." } else { "This is kept outside the app. It may be a part the app shares with other software." } })
         // Blaming the app's makers would be unfair here, so this replaces the general advice.
-        f.advice = ["Update ${p.image}, or remove it, then try again.", "If the app still dies without it, send the app's makers the death certificate."]
-    } else if r.places.len() > 0 && !r.places[0].image.is_empty() {
-        let p = r.places[0]
-        let line = if p.symbol.is_empty() { "Crashed in ${p.image}" } else { "Crashed in ${p.image}, at ${p.symbol}" }
-        f.clues.push(Clue { line, means: if is_system(p.path) { "The last step was in macOS code. The app usually still caused it." } else { "The last step was in the app's own code." } })
+        if plug { f.advice = ["Update ${p.image}, or remove it, then try again.", "If the app still dies without it, send the app's makers the death certificate."] }
+    } else if is_system(r.path) {
+        f.advice = ["This is part of macOS, so there is nothing to reinstall. Restart your Mac.", "If it keeps happening, install any macOS update that is waiting."]
+    }
+    if started && guest is .None {
+        if last_step(r) is .Some(p) {
+            let line = if p.symbol.is_empty() { "Crashed in ${p.image}" } else { "Crashed in ${p.image}, at ${p.symbol}" }
+            f.clues.push(Clue { line, means: if is_system(r.path) { "This is the last step it took." } else if is_system(p.path) { "The last step was in macOS code. The app usually still caused it." } else { "The last step was in the app's own code." } })
+        }
     }
     if r.translated { f.clues.push(Clue { line: "Translated by Rosetta", means: "This is an Intel app running on an Apple silicon Mac." }) }
+    for i in 0..f.clues.len() { f.clues[i].line = brief(f.clues[i].line) }
     f
 }

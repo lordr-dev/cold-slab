@@ -83,7 +83,7 @@ test "times read like a person wrote them" {
 }
 
 test "every cause has a short form for the tag" {
-    for id in ["missing-part", "signature", "permission", "memory", "too-slow", "fork", "bounds", "nil", "heap", "exception", "check", "recursion", "null", "bad-memory", "arithmetic", "instruction", "guard", "greed", "gave-up", "killed"] {
+    for id in ["missing-part", "signature", "permission", "memory", "too-slow", "fork", "bounds", "nil", "heap", "exception", "check", "recursion", "null", "bad-memory", "arithmetic", "instruction", "guard", "greed", "gave-up", "killed", "code-changed", "launch-rule", "wrong-macos", "not-here", "mixed-parts", "rosetta", "held-file", "full"] {
         assert short_cause(id) != "Undetermined"
         assert short_cause(id).len() <= 25
     }
@@ -93,4 +93,129 @@ test "every cause has a short form for the tag" {
 test "a program is never called its own plug-in, even when the report shortens its path" {
     let r = read("{\"app_name\":\"tool.bin\",\"timestamp\":\"\",\"bug_type\":\"309\"}\n{\"procPath\":\"/private/tmp/*/tool.bin\",\"exception\":{\"type\":\"EXC_BAD_ACCESS\"},\"usedImages\":[{\"name\":\"tool.bin\",\"path\":\"/Users/USER/*/tool.bin\"}],\"threads\":[{\"frames\":[{\"imageIndex\":0}]}]}")?
     assert stranger(r) == .None
+}
+
+priv fn loader(code: u64, reasons: str) -> Finding {
+    examine(report_with("\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGABRT\"},\"termination\":{\"namespace\":\"DYLD\",\"code\":$code,\"indicator\":\"Library missing\",\"reasons\":[$reasons]}"))
+}
+
+test "the ways a part can be missing are told apart" {
+    assert loader(1, "\"Library not loaded: @rpath/Part.framework/Part\",\"Reason: tried: '/a/Part' (no such file)\"").id == "missing-part"
+    assert loader(1, "\"Library not loaded: /System/Library/Frameworks/New.framework/New\",\"Referenced from: <1> /Applications/Test.app/Contents/MacOS/Test (built for macOS 26.0 which is newer than running OS)\"").id == "wrong-macos"
+    assert loader(4, "\"Symbol not found: _new\",\"Referenced from: '/Applications/Test.app/Contents/MacOS/Test'\",\"Expected in: '/usr/lib/libc++.1.dylib'\"").id == "wrong-macos"
+    assert loader(4, "\"Symbol not found: _gone\",\"Expected in: /Applications/Test.app/Contents/Frameworks/A.framework/A\"").id == "missing-part"
+    assert loader(1, "\"Library not loaded: '/opt/homebrew/opt/xz/lib/liblzma.5.dylib'\"").id == "not-here"
+    assert loader(1, "\"Library not loaded: @rpath/Part.framework/Part\",\"Reason: tried: '/a/Part' (code signature in <1> '/a/Part' not valid for use in process: mapping process and mapped file (non-platform) have different Team IDs)\"").id == "mixed-parts"
+}
+
+test "a missing part is quoted without the list of places macOS looked" {
+    let f = loader(1, "\"Library not loaded: @rpath/Part.framework/Part\",\"Reason: tried: '/a/Part' (no such file)\"")
+    assert f.clues.len() == 1
+    assert f.clues[0].line == "Library not loaded: @rpath/Part.framework/Part"
+}
+
+priv fn signing(path: str, code: u64) -> Finding {
+    examine(read("{\"app_name\":\"Test\",\"timestamp\":\"\",\"bug_type\":\"309\"}\n{\"procPath\":\"$path\",\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGKILL\"},\"termination\":{\"namespace\":\"CODESIGNING\",\"code\":$code}}") catch { Unreadable { .. } => Report {} })
+}
+
+test "the ways a signature can fail are told apart" {
+    assert signing("/Applications/Test.app/Contents/MacOS/Test", 1).id == "signature"
+    assert signing("/Applications/Test.app/Contents/MacOS/Test", 2).id == "code-changed"
+    assert signing("/Applications/Test.app/Contents/MacOS/Test", 4).id == "launch-rule"
+    assert signing("/Applications/Test.app/Contents/MacOS/Test", 1).clues[0].line == "CODESIGNING, code 1"
+}
+
+test "nobody is told to delete or reinstall a part of macOS" {
+    for path in ["/System/Applications/Messages.app/Contents/MacOS/Messages", "/usr/sbin/coreaudiod", "/usr/libexec/tccd"] {
+        for code in [1u64, 2u64, 4u64] {
+            for tip in signing(path, code).advice { assert !tip.contains("download it again") && !tip.contains("makers") && !tip.contains("Update the app") }
+        }
+    }
+    assert !is_system("/usr/local/bin/tool")
+}
+
+test "parts of macOS and gaps in the report are never called plug-ins" {
+    for path in ["/dyld_path_missing", "/main_executable_path_missing", "/Volumes/VOLUME/*/dyld_sim", "/usr/libexec/rosetta/runtime", "/Library/Developer/CoreSimulator/Volumes/iOS/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 18.simruntime/Contents/Resources/RuntimeRoot/usr/lib/libsystem_c.dylib"] {
+        let name = path.split("/")[path.split("/").len() - 1].clone()
+        let r = report_with("\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGABRT\"},\"usedImages\":[{\"name\":\"$name\",\"path\":\"$path\"}],\"threads\":[{\"frames\":[{\"imageIndex\":0}]}]")
+        assert stranger(r) == .None
+    }
+}
+
+priv fn trail(kind: str, signal: str, symbols: [str]) -> Finding {
+    let frames: Vec<str> = []
+    for s in symbols { frames.push("{\"imageIndex\":0,\"symbol\":\"$s\"}") }
+    frames.push("{\"imageIndex\":1,\"symbol\":\"Model.load\"}")
+    let all = std.text.join(frames, ",")
+    examine(report_with("\"exception\":{\"type\":\"$kind\",\"signal\":\"$signal\"},\"usedImages\":[{\"name\":\"libsystem\",\"path\":\"/usr/lib/libsystem.dylib\"},{\"name\":\"Test\",\"path\":\"/Applications/Test.app/Contents/MacOS/Test\"}],\"threads\":[{\"frames\":[$all]}]"))
+}
+
+test "the trail of code can give the cause away" {
+    assert trail("EXC_BREAKPOINT", "SIGTRAP", ["+[NSApplication _crashOnException:]", "-[NSApplication run]"]).id == "exception"
+    assert trail("EXC_CRASH", "SIGABRT", ["__pthread_kill", "abort", "_objc_terminate()"]).id == "exception"
+    assert trail("EXC_CRASH", "SIGABRT", ["__pthread_kill", "abort", "malloc_report"]).id == "heap"
+    assert trail("EXC_BAD_INSTRUCTION", "SIGILL", ["_assertionFailure(_:_:file:line:flags:)"]).id == "check"
+}
+
+test "the app's own code is pointed at, past the steps every abort takes" {
+    let f = trail("EXC_CRASH", "SIGABRT", ["__pthread_kill", "pthread_kill", "abort"])
+    assert f.clues[f.clues.len() - 1].line == "Crashed in Test, at Model.load"
+}
+
+test "a reason in the report is used, whoever gave it" {
+    let gpu = examine(report_with("\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGABRT\"},\"termination\":{\"namespace\":\"COREANIMATION\",\"code\":3,\"reasons\":[\"Too many open files\"]}"))
+    assert gpu.id == "gave-up" && gpu.clues[0].line == "COREANIMATION: Too many open files"
+    assert !gpu.meaning.contains("did not leave a reason")
+    let said = examine(report_with("\"exception\":{\"type\":\"EXC_BREAKPOINT\",\"signal\":\"SIGTRAP\"},\"asi\":{\"x\":[\"BUG IN CLIENT OF LIBDISPATCH: Unbalanced call\"]}"))
+    assert said.id == "check" && said.sure == .Stated && said.clues[0].line == "BUG IN CLIENT OF LIBDISPATCH: Unbalanced call"
+    let quiet = examine(report_with("\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGABRT\"},\"asi\":{\"x\":[\"abort() called\"]}"))
+    assert quiet.sure == .Likely
+    assert cause_id("\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGKILL\"},\"termination\":{\"namespace\":\"ENDPOINTSECURITY\",\"indicator\":\"failed to respond to a message before its deadline\"}") == "too-slow"
+    assert cause_id("\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGABRT\"},\"termination\":{\"namespace\":\"ROSETTA\",\"code\":0}") == "rosetta"
+}
+
+test "an Intel app stopping itself is not blamed on the processor" {
+    let plain = examine(report_with("\"exception\":{\"type\":\"EXC_BAD_INSTRUCTION\",\"signal\":\"SIGILL\"}"))
+    assert plain.id == "check" && plain.sure == .Likely
+    assert cause_id("\"translated\":true,\"exception\":{\"type\":\"EXC_BAD_INSTRUCTION\",\"signal\":\"SIGILL\"}") == "instruction"
+}
+
+priv fn at(path: str) -> str { "\"exception\":{\"type\":\"EXC_BAD_ACCESS\"},\"usedImages\":[{\"name\":\"Guest\",\"path\":\"$path\"}],\"threads\":[{\"frames\":[{\"imageIndex\":0}]}]" }
+
+test "a library from elsewhere is only called a plug-in if it is kept with the plug-ins" {
+    let plug = examine(report_with(at("/Library/Audio/Plug-Ins/Guest.component/Contents/MacOS/Guest")))
+    assert plug.advice[0].contains("or remove it")
+    let shared = examine(report_with(at("/usr/local/Cellar/guest/1.0/lib/Guest")))
+    assert !shared.advice[0].contains("remove")
+    assert shared.clues[1].line == "Crashed in Guest" && shared.clues[1].means.contains("shares")
+    let simulator = read("{\"app_name\":\"Test\",\"timestamp\":\"\",\"bug_type\":\"309\"}\n{\"procPath\":\"/Users/USER/Library/Developer/CoreSimulator/Devices/1/Test.app/Test\",${at("/Volumes/VOLUME/*/libswiftCore.dylib")}}")?
+    assert stranger(simulator) == .None
+    let shouting = read("{\"app_name\":\"Test\",\"timestamp\":\"\",\"bug_type\":\"309\"}\n{\"procPath\":\"/Applications/Rare.App/*/Test\",${at("/Applications/Rare.App/*/Guest")}}")?
+    assert stranger(shouting) == .None
+}
+
+test "more ways a report gives the cause away" {
+    assert cause_id("\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGKILL (Code Signature Invalid)\"}") == "signature"
+    assert cause_id("\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGKILL\"},\"termination\":{\"namespace\":\"RUNNINGBOARD\",\"code\":3735883980}") == "held-file"
+    assert cause_id("\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGABRT\"},\"asi\":{\"x\":[\"stack buffer overflow\"]}") == "heap"
+    assert trail("EXC_CRASH", "SIGABRT", ["__pthread_kill", "abort", "std::panicking::rust_panic"]).id == "exception"
+    assert trail("EXC_CRASH", "SIGABRT", ["__pthread_kill", "abort", "__assert_rtn"]).id == "check"
+    assert trail("EXC_CRASH", "SIGABRT", ["__pthread_kill", "abort", "node::OOMErrorHandler(char const*)"]).id == "full"
+    assert cause_id("\"exception\":{\"type\":\"EXC_CRASH\",\"signal\":\"SIGABRT\"},\"asi\":{\"x\":[\"present: failed assertion `drawable'\"]}") == "check"
+    assert trail("EXC_BREAKPOINT", "SIGTRAP", ["_assertionFailure(_:_:file:line:flags:)", "Array._checkSubscript(_:wasNativeTypeChecked:)"]).id == "bounds"
+}
+
+test "a very long reason is cut to its first part" {
+    let long = ""
+    for _ in 0..40 { long.push("words ") }
+    let f = examine(report_with("\"exception\":{\"type\":\"EXC_CRASH\"},\"termination\":{\"namespace\":\"FRONTBOARD\",\"code\":2343432205,\"reasons\":[\"took 10 seconds\",\"$long\"]}"))
+    assert f.id == "too-slow" && f.clues[0].line == "FRONTBOARD: took 10 seconds"
+}
+
+test "a line of evidence is never longer than a few lines on screen" {
+    let name = ""
+    for _ in 0..300 { name.push("né") }
+    let f = trail("EXC_BREAKPOINT", "SIGTRAP", [name])
+    for c in f.clues { assert c.line.len() <= 244 }
+    assert f.clues[1].line.ends_with("…")
 }
